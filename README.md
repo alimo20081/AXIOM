@@ -1,101 +1,142 @@
-# AXIOM — منصة إدارة الجداول الدراسية / School Timetable Management Platform
+# AXIOM
 
-AXIOM is a production-oriented school timetable management platform (Arabic-first,
-full RTL, English secondary): full administrative configuration, teacher demands
-with AI-assisted interpretation (AI never writes timetables), a deterministic
-CP-SAT scheduling engine with independent validation, a manual editor with live
-verdicts, versioned publishing with cross-version physical integrity, teacher
-portal with notifications, public per-class QR timetables, exports (PDF/XLSX/ICS),
-and an Android app.
+**School timetable management, built around real scheduling constraints.**
+
+AXIOM is an Arabic-first school timetable platform with a bilingual interface (Arabic and English). It brings school configuration, teacher requests, timetable generation, manual editing, validation, publishing, and timetable sharing into one application.
 
 > Scheduling, without the chaos. — الجداول الدراسية، بلا فوضى.
 
-## Status: Waves 1–3 complete
+## What it does
 
-| Wave | Scope | Docs |
-|---|---|---|
-| 1 | Phases C+D — administrative configuration + teacher demands + AI interpretation | docs/WAVE1_DELIVERY_REPORT.md |
-| 2 | Phases E+F+G — CP-SAT engine, manual editor, versioning & publishing (+ independent audit, 29 defects fixed) | docs/WAVE2_DELIVERY_REPORT.md, docs/WAVE2_AUDIT_REPORT.md |
-| 3 | Phases H+I — teacher portal + notifications; public timetables + QR + exports + Android + deployment recovery + 403-class authorization fix | docs/WAVE3_DELIVERY_REPORT.md |
+- **School setup:** academic years, grades, classes, subjects, teachers, assignments, periods, rooms, and scheduling rules.
+- **Teacher requests:** teachers submit weekly lesson demands and availability preferences for administrative review.
+- **AI-assisted interpretation:** AI helps interpret free-text requests; it does not create, edit, or publish timetables.
+- **Constraint-based scheduling:** a Python solver uses Google OR-Tools CP-SAT to generate candidate timetables.
+- **Independent validation:** generated and manually edited timetables are checked against scheduling and resource constraints.
+- **Timetable editor:** admins can adjust lessons, lock placements, and review validation feedback.
+- **Versioning and publishing:** validated timetable versions can be published by scope.
+- **Teacher portal:** teachers can view their schedules and notifications.
+- **Public timetables:** revocable, read-only class links can be shared through QR codes.
+- **Exports:** PDF, Excel, iCalendar, and print-friendly views.
+- **Android shell:** a Capacitor application wraps the teacher-facing web experience.
 
-Current version label: `src/lib/version.ts` (shown on the login screen).
+The application supports Arabic RTL and English LTR layouts.
 
-## Stack
+## Technology
 
-| Layer | Choice |
-|---|---|
-| Web framework | Next.js 16 (App Router) + TypeScript (modular monolith) |
-| Styling | Tailwind CSS 4 + shadcn/ui (dark navy / cyan identity) |
-| Database | Prisma ORM — SQLite in this sandbox; **PostgreSQL is the production target** |
-| Auth | opaque HttpOnly cookie sessions (scrypt), RBAC matrix, CSRF origin guard |
-| Scheduling engine | Python + Google OR-Tools CP-SAT (subprocess or FastAPI service boundary) |
-| Notifications | transactional outbox + provider-independent push (FCM HTTP v1) |
-| PDF export | Python reportlab + arabic_reshaper + embedded Noto Naskh Arabic |
-| Android | Capacitor shell around the deployed portal + native push bridge |
+| Area | Technology |
+| --- | --- |
+| Web application | Next.js App Router, React, TypeScript |
+| UI | Tailwind CSS, Radix UI |
+| Database access | Prisma |
+| Local development database | SQLite |
+| Scheduling | Python, Google OR-Tools CP-SAT |
+| Validation | Independent Python timetable validator |
+| Notifications | Transactional outbox and provider adapter (FCM) |
+| PDF generation | ReportLab, Arabic shaping, Noto Naskh Arabic |
+| Mobile | Capacitor for Android |
+| Tests | Bun test runner and Python unittest |
 
-## Run (sandbox)
+AXIOM is structured as a modular monolith. The solver is isolated behind a service boundary so scheduling can run as a subprocess locally or through the optional FastAPI service.
+
+## Getting started
+
+### Requirements
+
+- [Bun](https://bun.sh/) (the repository uses `bun.lock`)
+- Python 3.12 or newer
+- Git
+
+### 1. Install dependencies
 
 ```bash
-bun install
-bunx prisma migrate deploy   # apply the migration history (NEVER db:push)
+git clone https://github.com/alimo20081/AXIOM.git
+cd AXIOM
+
+bun install --frozen-lockfile
+
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+```
+
+### 2. Configure the database
+
+AXIOM uses SQLite for the current development and test setup.
+
+```bash
+mkdir -p db
+export DATABASE_URL="file:../db/axiom.db"
+
 bunx prisma generate
-bun run db:seed              # demo school (env-gated demo users)
-bun run dev                  # dev server on :3000
+bunx prisma migrate deploy
 ```
 
-Deployment (incl. the reverse-proxy `AXIOM_TRUSTED_ORIGINS` /
-`AXIOM_PUBLIC_BASE_URL` settings): **docs/DEPLOYMENT.md**.
+The database URL is resolved relative to `prisma/schema.prisma`. For local work, put environment-specific values in an ignored `.env.local` file. Do not commit credentials, session secrets, service-account files, or production database URLs.
 
-## Demo accounts
+See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for deployment configuration, including the trusted-origin and public-base-URL settings.
 
-The login screen lists the demo USERNAMES AND ROLES ONLY outside production —
-**passwords are never displayed or shipped in source** (Wave 3 credential
-rotation). Current demo credentials are delivered through a private channel
-with the deployment owner; re-seeding generates one-time random passwords
-printed to the operator's console (or set `AXIOM_SEED_PASSWORD_<USERNAME>`).
+### 3. Start the application
 
-## Layout
-
-```
-prisma/schema.prisma     full schema (identity, school config, academic
-                         structure, demands, constraints, timetables,
-                         solver runs, notifications + outbox + devices,
-                         public QR links)
-prisma/migrations/       0_init + 1_integrity (hand-written CHECKs) +
-                         2_phase_c + 3_wave3 (additive, hand-written)
-src/lib/                 auth, rbac + route-guards, audit, validation,
-                         scheduling (semantics/dataset/publishing/versioning/
-                         solver-client), notifications (service + providers),
-                         public/links (whitelist serializer), exports
-                         (pdf/xlsx/ics/data), i18n dictionaries, weekdays
-src/app/api/             all APIs (auth, overview, entities, demands,
-                         solver runs, timetables incl. publish/restore/
-                         lessons, notifications, devices, announcements,
-                         public-links (+QR), exports, admin deliveries)
-src/app/public/t/[token] public read-only class timetable page (QR target)
-solver/                  Python: contract, CP-SAT model, independent
-                         validator, explanations, solve (lexicographic),
-                         CLI + FastAPI service, PDF export CLI
-android/                 Capacitor project (debug APK builds; docs/ANDROID.md)
-tests/review/            bun regression suite (224 tests)
-solver/tests/            Python suite (98 tests)
-docs/                    SPEC, ARCHITECTURE (ADRs), per-phase reports,
-                         NOTIFICATIONS, ANDROID, DEPLOYMENT, KNOWN_ISSUES
+```bash
+bun run dev
 ```
 
-## Engineering rules
+The web application starts on [http://localhost:3000](http://localhost:3000). The development script also checks that the Python runtime required by the solver and PDF exporter is available.
 
-1. No fake interactivity — every feature is backed by real backend behavior.
-2. Authorization is enforced in backend routes via `src/lib/route-guards.ts`
-   applying the `src/lib/rbac.ts` matrix, never by hiding buttons only.
-3. Teacher demand original text is stored verbatim and never overwritten.
-4. Timetables are generated only by the deterministic solver; publishing
-   requires independent strict validation; physical collisions are never
-   bypassable.
-5. Audit log is append-only; every consequential operation is recorded.
-6. The AI interprets demands only — it never writes timetables or overrides
-   constraints.
-7. Run the suites: `bun test tests/review/`, the Python suite
-   (`PYTHONPATH=. .venv/bin/python -m unittest discover -s solver/tests`),
-   `bun run lint`, `bun run build` — never weaken a test to make it pass.
-# AXIOM
+### Optional: seed demo data
+
+```bash
+bun run db:seed
+```
+
+Seeding is intended for development/demo environments. Review the seed script and its environment settings before using it; never seed demo accounts into a production database.
+
+## Quality checks
+
+Run the same core checks used by GitHub Actions:
+
+```bash
+bun run lint
+bun run test
+python -m unittest discover -s solver/tests -v
+bun run build
+```
+
+The GitHub Actions workflow runs on pushes and pull requests targeting `main`. It installs the JavaScript and Python dependencies, creates an isolated SQLite database, applies migrations, and runs lint, tests, and the production build.
+
+## Repository map
+
+```text
+src/
+  app/                 Next.js pages, layouts, and API routes
+  components/          Application UI
+  lib/                 Authentication, RBAC, validation, scheduling,
+                       notifications, exports, and shared services
+solver/
+  model.py             CP-SAT scheduling model
+  solve.py             Solver orchestration
+  validator.py         Independent timetable validation
+  service.py           Optional FastAPI service boundary
+  tests/               Python solver and validator tests
+prisma/
+  schema.prisma        Database schema
+  migrations/          Versioned SQL migrations
+tests/review/           Bun regression and integration tests
+android/                Capacitor Android project
+docs/                   Architecture, deployment, and project notes
+scripts/                Development and maintenance scripts
+```
+
+## Important project notes
+
+- SQLite is the current development/test database. **The PostgreSQL production cutover has not yet been verified.**
+- Push delivery requires operator-supplied Firebase configuration. In-app notifications do not require that provider.
+- Android release builds require an operator-managed signing key. Do not commit keystores or signing credentials.
+- Solver performance and known operational limitations are documented in [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
+- Deployment and Android instructions are maintained in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and [docs/ANDROID.md](docs/ANDROID.md).
+
+## Security
+
+Please do not report vulnerabilities in public issues. Contact the repository owner privately. Never include real student, teacher, or school data in bug reports or test fixtures.

@@ -1,0 +1,51 @@
+.env*
+!.env.example
+
+# JavaScript / Next.js
+node_modules/
+.next/
+out/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Logs and local runtime output
+*.log
+*.out
+pyruntime.log
+server.log
+dev.log
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local databases and SQLite sidecars
+db/*.db
+db/*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+
+# Android / Gradle
+.gradle/
+local.properties
+android/**/build/
+android/**/.cxx/
+android/captures/
+
+# Generated test exports and temporary workspace artifacts
+download/incident-exports/
+tool-results/
+upload/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
