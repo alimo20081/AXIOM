@@ -1,0 +1,9 @@
+# AXIOM Python runtime and solver dependencies
+ortools>=9.12,<10
+reportlab>=4,<5
+arabic-reshaper>=3,<4
+python-bidi>=0.6,<1
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+Pillow>=10,<13
+zxing-cpp>=2,<3

@@ -13,7 +13,9 @@
     "db:deploy": "prisma migrate deploy",
     "db:reset": "prisma migrate reset",
     "db:seed": "bun prisma/seed.ts",
-    "test": "bun test tests/review/"
+    "test": "bun test tests/review/",
+    "db:postgres:generate": "prisma generate --schema prisma/postgres/schema.prisma",
+    "db:postgres:deploy": "prisma migrate deploy --schema prisma/postgres/schema.prisma"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.3",

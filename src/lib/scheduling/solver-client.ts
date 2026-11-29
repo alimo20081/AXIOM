@@ -220,6 +220,62 @@ async function solveViaHttp(url: string, payload: unknown, timeoutMs: number): P
   return result;
 }
 
+/** POST a validation request and parse the validation-specific response.
+ * The /validate endpoint intentionally returns {passed, errors, warnings},
+ * not the solve-result envelope used by /solve. */
+async function validateViaHttp(url: string, payload: unknown, timeoutMs: number): Promise<ValidateReport> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+  } catch (e) {
+    throw new SolverUnavailableError(
+      `solver validation service unreachable: ${e instanceof Error ? e.message : String(e)} (timeout ${timeoutMs} ms)`,
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!res.ok && res.status !== 422 && res.status !== 500) {
+    throw new SolverUnavailableError(`solver validation service HTTP ${res.status}`);
+  }
+  let body: unknown;
+  try {
+    body = await res.json();
+  } catch {
+    throw new SolverUnavailableError(
+      `solver validation service HTTP ${res.status} returned an unparseable body (not JSON)`,
+    );
+  }
+  if (
+    typeof body === "object" && body !== null &&
+    typeof (body as ValidateReport).passed === "boolean" &&
+    Array.isArray((body as ValidateReport).errors) &&
+    Array.isArray((body as ValidateReport).warnings)
+  ) {
+    return body as ValidateReport;
+  }
+  // Compatibility with older service builds that wrap validation errors in
+  // the general solve-result envelope.
+  const result = body as { status?: string; validation?: ValidateReport };
+  if (
+    result.status === "ERROR" && result.validation &&
+    typeof result.validation.passed === "boolean" &&
+    Array.isArray(result.validation.errors) &&
+    Array.isArray(result.validation.warnings)
+  ) {
+    return result.validation;
+  }
+  throw new SolverUnavailableError(
+    `solver validation service HTTP ${res.status} returned a body that does not match the validation contract`,
+  );
+}
+
 /** Hard cap on subprocess output accumulation (audit D22): a misbehaving
  *  child must never OOM the web process. 32 MB is orders of magnitude above
  *  any legitimate timetable result. */
@@ -355,20 +411,7 @@ export async function solveTransportValidate(
   const urls = solverBaseUrls();
   if (urls) {
     try {
-      const result = await solveViaHttp(urls.validate, payload, 120_000);
-      if (result.status === "ERROR" && Array.isArray((result as { validation?: { errors?: unknown[] } }).validation?.errors)) {
-        // validate-mode transport error result: map to the report shape
-        const v = (result as unknown as { validation: { errors: unknown[]; warnings?: unknown[] } }).validation;
-        return {
-          passed: false,
-          errors: v.errors as ValidateReport["errors"],
-          warnings: (v.warnings ?? []) as ValidateReport["warnings"],
-        };
-      }
-      // a normal validate response is the report itself
-      const report = result as unknown as ValidateReport;
-      if (typeof report.passed === "boolean") return report;
-      throw new SolverUnavailableError("validate endpoint returned an unexpected shape");
+      return await validateViaHttp(urls.validate, payload, 120_000);
     } catch {
       // fall through to the subprocess transport
     }

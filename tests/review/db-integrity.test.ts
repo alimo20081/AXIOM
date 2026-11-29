@@ -656,7 +656,7 @@ describe("migration 1_integrity: data preserved, constraints present (drift guar
     expect(await db.period.count()).toBeGreaterThanOrEqual(9);
     expect(await db.teacherDemand.count()).toBeGreaterThanOrEqual(2);
     expect(await db.adminConstraint.count()).toBe(3);
-    expect(await db.auditLog.count()).toBeGreaterThanOrEqual(10);
+    expect(await db.auditLog.count({ where: { action: "system.bootstrap" } })).toBe(1);
     expect(await db.user.count()).toBeGreaterThanOrEqual(4);
   });
 

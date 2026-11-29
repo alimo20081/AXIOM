@@ -284,7 +284,7 @@ async function main() {
   await db.teacher.update({ where: { id: teacherIds["T02"] }, data: { userId: saraUser.id } });
 
   // ── Sample teacher demands (original text preserved verbatim) ────────────
-  await db.teacherDemand.create({
+  const t01Demand = await db.teacherDemand.create({
     data: {
       teacherId: teacherIds["T01"],
       academicYearId: ay.id,
@@ -292,8 +292,36 @@ async function main() {
         "لا أستطيع التدريس يوم الأحد نهائيًا بسبب ظروف عائلية، وأفضّل الحصص المتتالية في أول اليوم. أرجو عدم جدولة آخر حصة لي يوم الخميس.",
       language: "ar",
       aiStatus: "NOT_PROCESSED",
-      reviewStatus: "PENDING",
+      reviewStatus: "APPROVED",
     },
+  });
+  // Representative, already-reviewed structured interpretations. These are
+  // demo fixtures for the dataset builder: two soft preferences and one
+  // informational lesson-count request (never sent to the solver).
+  await db.demandItem.createMany({
+    data: [
+      {
+        demandId: t01Demand.id,
+        category: "UNAVAILABILITY",
+        severity: "FLEXIBLE",
+        payloadJson: JSON.stringify({ day: 2, periods: [4, 5, 6, 7, 8] }),
+        active: true,
+      },
+      {
+        demandId: t01Demand.id,
+        category: "PERIOD_PREFERENCE",
+        severity: "FLEXIBLE",
+        payloadJson: JSON.stringify({ periods: [1] }),
+        active: true,
+      },
+      {
+        demandId: t01Demand.id,
+        category: "LESSON_COUNT_REQUEST",
+        severity: "MANDATORY",
+        payloadJson: JSON.stringify({ delta: 1, subjectCode: "ENGLISH" }),
+        active: true,
+      },
+    ],
   });
   await db.teacherDemand.create({
     data: {
