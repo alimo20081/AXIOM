@@ -140,3 +140,23 @@ scripts/                Development and maintenance scripts
 ## Security
 
 Please do not report vulnerabilities in public issues. Contact the repository owner privately. Never include real student, teacher, or school data in bug reports or test fixtures.
+
+
+## Database providers
+
+AXIOM keeps SQLite for local development and uses a separate PostgreSQL schema for Supabase deployments:
+
+- Local schema: `prisma/schema.prisma` (SQLite).
+- Supabase schema: `prisma/postgres/schema.prisma` (PostgreSQL).
+- PostgreSQL migrations: `prisma/postgres/migrations/`.
+
+The initial PostgreSQL migration has been applied to the AXIOM Supabase project. Its tables have row-level security enabled with no public policies, so Supabase Data API roles are denied by default. The server-side AXIOM backend must use a private database connection; never expose database credentials in browser code.
+
+For a fresh Supabase database, use the Supabase connection string as `DATABASE_URL`, generate the matching Prisma client with `bun run db:postgres:generate`, and deploy migrations with `bun run db:postgres:deploy`. For the already-provisioned database, first baseline the two migrations already applied through Supabase:
+
+```bash
+bunx prisma migrate resolve --applied 20261130000000_init --schema prisma/postgres/schema.prisma
+bunx prisma migrate resolve --applied 20261130000001_audit_log_search_path --schema prisma/postgres/schema.prisma
+```
+
+Keep `DATABASE_URL` private and configure it through local environment files or deployment secrets. Do not commit it.
