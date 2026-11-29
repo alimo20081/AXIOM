@@ -65,6 +65,17 @@ jobs:
       - name: Validate Prisma schema
         run: bunx prisma validate
 
+      # The review suite intentionally exercises a representative seeded school.
+      # Use throwaway CI-only credentials; never print generated demo passwords.
+      - name: Seed isolated CI database
+        env:
+          AXIOM_DEMO_SEED: "1"
+          AXIOM_SEED_PASSWORD_SYSADMIN: "ci-only-sysadmin-password"
+          AXIOM_SEED_PASSWORD_PRINCIPAL: "ci-only-principal-password"
+          AXIOM_SEED_PASSWORD_AHMED_T: "ci-only-ahmed-password"
+          AXIOM_SEED_PASSWORD_SARA_T: "ci-only-sara-password"
+        run: bun run db:seed
+
       - name: Lint
         run: bun run lint
 
