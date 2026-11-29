@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  :root { --text: #111827; --text-sub: #6B7280; --border: #E5E7EB; --accent: #3B82F6; }
+  body { font-family: -apple-system, "Segoe UI", system-ui, sans-serif; background: #FFFFFF; color: var(--text); }
+  #root { width: fit-content; min-width: 1150px; margin: 0 auto; padding: 48px 44px; }
+  .title { font-size: 24px; font-weight: 700; text-align: center; }
+  .subtitle { font-size: 14px; color: var(--text-sub); text-align: center; margin: 8px 0 34px; }
+
+  .domain-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+  .domain { background: #F8FAFC; border: 1.5px dashed #CBD5E1; border-radius: 12px; padding: 20px 20px 18px; position: relative; }
+  .domain-label { position: absolute; top: -11px; left: 14px; background: #FFFFFF; padding: 0 8px; font-size: 12.5px; font-weight: 700; color: #475569; letter-spacing: .3px; }
+  .entities { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+
+  .entity { background: #FFFFFF; border: 1.5px solid #94A3B8; border-radius: 8px; overflow: hidden; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
+  .entity.core { border: 2px solid #3B82F6; background: #F8FBFF; }
+  .entity .e-name { font-size: 13px; font-weight: 700; padding: 8px 12px; border-bottom: 1px solid #E2E8F0; background: #F1F5F9; }
+  .entity.core .e-name { background: #EFF6FF; }
+  .entity .fields { padding: 7px 12px 9px; }
+  .entity .f { font-size: 11px; line-height: 1.65; color: #374151; white-space: nowrap; }
+  .entity .f.pk { color: #1E40AF; font-weight: 600; }
+  .entity .f.fk { color: #64748B; }
+  .note { font-size: 11px; color: var(--text-sub); line-height: 1.6; }
+
+  .legend { display: flex; gap: 24px; justify-content: center; margin-top: 30px; padding: 13px 22px; background: #F9FAFB; border-radius: 8px; border: 1px solid #E5E7EB; }
+  .legend-item { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #4B5563; }
+  .dot { width: 12px; height: 12px; border-radius: 3px; border: 2px solid #3B82F6; background: #EFF6FF; }
+  .dot.reg { border-color: #94A3B8; background: #FFFFFF; }
+</style>
+</head>
+<body>
+<div id="root">
+  <div class="title">AXIOM — Initial Database Schema (21 models, PostgreSQL target)</div>
+  <div class="subtitle">Entity overview grouped by module · PK = primary key · &#8594; = foreign key target · JSON-typed payload fields on SQLite sandbox are String</div>
+
+  <div class="domain-grid">
+    <div class="domain">
+      <div class="domain-label">IDENTITY, ACCESS &amp; AUDIT</div>
+      <div class="entities">
+        <div class="entity"><div class="e-name">User</div><div class="fields">
+          <div class="f pk">id</div><div class="f">role (SUPER_ADMIN/ADMIN/TEACHER)</div><div class="f">username · email · passwordHash</div><div class="f">locale · status · lastLoginAt</div></div></div>
+        <div class="entity"><div class="e-name">Session</div><div class="fields">
+          <div class="f pk">id</div><div class="f fk">userId &#8594; User</div><div class="f">tokenHash (sha256 of cookie token)</div><div class="f">expiresAt · revokedAt · ip</div></div></div>
+        <div class="entity"><div class="e-name">AuditLog</div><div class="fields">
+          <div class="f pk">id</div><div class="f fk">actorUserId &#8594; User</div><div class="f">action · entityType · entityId</div><div class="f">beforeJson · afterJson · createdAt</div></div></div>
+      </div>
+    </div>
+
+    <div class="domain">
+      <div class="domain-label">SCHOOL CONFIGURATION</div>
+      <div class="entities">
+        <div class="entity core"><div class="e-name">School</div><div class="fields">
+          <div class="f pk">id</div><div class="f">nameAr · nameEn · code</div><div class="f">timezone (Africa/Cairo)</div><div class="f">defaultLocale · localesJson</div><div class="f">weekdaysJson (default Sun&#8211;Thu)</div></div></div>
+        <div class="entity core"><div class="e-name">AcademicYear</div><div class="fields">
+          <div class="f pk">id</div><div class="f fk">schoolId &#8594; School</div><div class="f">name · startDate · endDate</div><div class="f">status · isCurrent · copiedFromId</div></div></div>
+        <div class="entity core"><div class="e-name">Period</div><div class="fields">
+          <div class="f pk">id</div><div class="f fk">academicYearId &#8594; AcademicYear</div><div class="f">orderIndex · startTime · endTime</div><div class="f">kind (TEACHING / BREAK)</div></div></div>
+      </div>
+    </div>
+
+    <div class="domain">
+      <div class="domain-label">ACADEMIC STRUCTURE &amp; FACILITIES</div>
+      <div class="entities">
+        <div class="entity core"><div class="e-name">Grade</div><div class="fields">
+          <div class="f pk">id</div><div class="f fk">academicYearId &#8594; AcademicYear</div><div class="f">level · nameAr · nameEn · archived</div></div></div>
+        <div class="entity core"><div class="e-name">ClassGroup</div><div class="fields">
+          <div class="f pk">id</div><div class="f fk">gradeId &#8594; Grade</div><div class="f">code (e.g. 4/1) · capacity</div><div class="f fk">defaultRoomId &#8594; Room · archived</div></div></div>
+        <div class="entity core"><div class="e-name">Subject</div><div class="fields">
+          <div class="f pk">id</div><div class="f fk">academicYearId &#8594; AcademicYear</div><div class="f">code · nameAr · nameEn · color</div><div class="f">maxBlockLength · requiresSpecialRoom</div></div></div>
+        <div class="entity"><div class="e-name">Room</div><div class="fields">
+          <div class="f pk">id</div><div class="f fk">schoolId &#8594; School</div><div class="f">code · type (CLASSROOM / *_LAB / SPORTS&#8230;)</div><div class="f">capacity · availabilityJson</div></div></div>
+        <div class="entity"><div class="e-name">RoomSubjectEligibility</div><div class="fields">
+          <div class="f pk">roomId + subjectId</div><div class="f fk">roomId &#8594; Room · subjectId &#8594; Subject</div></div></div>
+      </div>
+    </div>
+
+    <div class="domain">
+      <div class="domain-label">PEOPLE &amp; LESSON ASSIGNMENTS</div>
+      <div class="entities">
+        <div class="entity core"><div class="e-name">Teacher</div><div class="fields">
+          <div class="f pk">id</div><div class="f fk">userId &#8594; User (optional login)</div><div class="f">code · fullNameAr · fullNameEn</div><div class="f">maxWeeklyLessons · qualificationsJson</div></div></div>
+        <div class="entity"><div class="e-name">TeacherQualification</div><div class="fields">
+          <div class="f pk">id</div><div class="f fk">teacherId &#8594; Teacher · subjectId &#8594; Subject</div><div class="f">status (PENDING / VERIFIED / REJECTED)</div></div></div>
+        <div class="entity core"><div class="e-name">Assignment</div><div class="fields">
+          <div class="f pk">id</div><div class="f fk">classGroupId · subjectId · teacherId</div><div class="f">weeklyLessonsApproved</div><div class="f">weeklyLessonsRequested (review)</div><div class="f">maxBlockLength · requiredRoomId · preferredRoomId</div></div></div>
+      </div>
+    </div>
+
+    <div class="domain">
+      <div class="domain-label">TEACHER DEMANDS &amp; ADMINISTRATIVE CONSTRAINTS</div>
+      <div class="entities">
+        <div class="entity core"><div class="e-name">TeacherDemand</div><div class="fields">
+          <div class="f pk">id</div><div class="f fk">teacherId · academicYearId</div><div class="f">originalText (immutable, verbatim)</div><div class="f">language (ar / en / mixed)</div><div class="f">aiInterpretationJson · aiStatus · aiConfidence</div><div class="f">reviewStatus · reviewerId · adminComment</div></div></div>
+        <div class="entity core"><div class="e-name">DemandItem</div><div class="fields">
+          <div class="f pk">id</div><div class="f fk">demandId &#8594; TeacherDemand</div><div class="f">category (UNAVAILABILITY / PREFERENCE /&#8230;)</div><div class="f">severity (MANDATORY&#8594;hard, STRONG, FLEXIBLE, INFO)</div><div class="f">payloadJson · active (post-approval)</div></div></div>
+        <div class="entity core"><div class="e-name">AdminConstraint</div><div class="fields">
+          <div class="f pk">id</div><div class="f fk">academicYearId</div><div class="f">scope · targetJson · type</div><div class="f">paramsJson · isHard · weight</div></div></div>
+        <div class="entity"><div class="e-name">ConstraintException</div><div class="fields">
+          <div class="f pk">id</div><div class="f fk">constraintId &#8594; AdminConstraint</div><div class="f fk">demandItemId &#8594; DemandItem</div><div class="f">approvedById · reason · affectsJson</div><div class="f">status (ACTIVE / REVOKED)</div></div></div>
+      </div>
+    </div>
+
+    <div class="domain">
+      <div class="domain-label">TIMETABLES, SOLVER RUNS &amp; PUBLISHING</div>
+      <div class="entities">
+        <div class="entity core"><div class="e-name">Timetable</div><div class="fields">
+          <div class="f pk">id</div><div class="f fk">academicYearId</div><div class="f">scope (SCHOOL/GRADE/CLASS) · versionLabel</div><div class="f">status (DRAFT&#8594;VALIDATED&#8594;PUBLISHED&#8594;ARCHIVED)</div><div class="f">parentTimetableId · checksum · publishedById</div></div></div>
+        <div class="entity core"><div class="e-name">TimetableLesson</div><div class="fields">
+          <div class="f pk">id</div><div class="f fk">timetableId · assignmentId</div><div class="f">dayIndex · periodIndex · length (&#8804;4)</div><div class="f">roomId · teacherId · isLocked · seq</div></div></div>
+        <div class="entity"><div class="e-name">SolverRun</div><div class="fields">
+          <div class="f pk">id</div><div class="f fk">academicYearId · timetableId</div><div class="f">paramsJson (engine version, workers, seed)</div><div class="f">resultStatus · objectiveValue · durationMs</div></div></div>
+        <div class="entity"><div class="e-name">PublicLink</div><div class="fields">
+          <div class="f pk">id</div><div class="f fk">classGroupId &#8594; ClassGroup</div><div class="f">token (opaque, QR target) · enabled</div><div class="f">visibleFieldsJson</div></div></div>
+        <div class="entity"><div class="e-name">Notification / Preference</div><div class="fields">
+          <div class="f pk">id</div><div class="f fk">userId &#8594; User</div><div class="f">category · titleAr/En · bodyAr/En</div><div class="f">enabled (per-category muting)</div></div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="legend">
+    <div class="legend-item"><div class="dot"></div>entity present in the Phase B sandbox database (migrated + seeded)</div>
+    <div class="legend-item"><div class="dot reg"></div>designed, populated by later phases</div>
+  </div>
+</div>
+</body>
+</html>

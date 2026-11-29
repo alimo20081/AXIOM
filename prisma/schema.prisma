@@ -1,0 +1,844 @@
+// AXIOM — School Timetable Management Platform
+// Database schema (Phase B foundation + Phase B correctness pass).
+//
+// Datasource: SQLite in this sandbox (no daemon DB available); production
+// target is PostgreSQL — see docs/ARCHITECTURE.md § "PostgreSQL migration".
+// SQLite constraints shaping this file (documented deltas to PostgreSQL):
+//   * no native enums  -> role/status fields are String, validated by zod in
+//     src/lib/rbac.ts and src/lib/validation.ts (single source of truth)
+//   * no JSON column   -> *Json fields are String containing serialized JSON
+//     (PostgreSQL target: jsonb)
+// NULL semantics (review finding D1): both SQLite and PostgreSQL treat NULLs
+// as distinct inside UNIQUE indexes, so multi-column uniques must never rely
+// on nullable scope columns — see Timetable.scopeKey.
+// Single-school deployment, but top-level entities carry schoolId so a
+// multi-tenant split later is a migration, not a rewrite.
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// Phase B correctness pass — three integrity layers (docs/ARCHITECTURE.md
+// ADR-014/015). Prisma cannot express layer 3, so it lives in the SQL
+// migration prisma/migrations/1_integrity/migration.sql and is guarded by
+// tests/review/db-integrity.test.ts (a future Prisma-generated table rebuild
+// that drops a CHECK or the partial index FAILS that test):
+//
+// 1. ACADEMIC-YEAR CONSISTENCY via composite foreign keys:
+//    Grade/Subject/Assignment/Timetable carry @@unique([id, academicYearId]);
+//    ClassGroup and TimetableLesson carry a denormalized academicYearId that
+//    is DB-consistent with their parent through composite FKs:
+//      ClassGroup(gradeId, academicYearId)      -> Grade(id, academicYearId)
+//      Assignment(classGroupId, academicYearId) -> ClassGroup(id, academicYearId)
+//      Assignment(subjectId, academicYearId)     -> Subject(id, academicYearId)
+//      Timetable(gradeId, academicYearId)        -> Grade(id, academicYearId)
+//      Timetable(classGroupId, academicYearId)  -> ClassGroup(id, academicYearId)
+//      TimetableLesson(assignmentId, academicYearId) -> Assignment(id, academicYearId)
+//      TimetableLesson(timetableId, academicYearId)   -> Timetable(id, academicYearId)
+//    => a lesson can never reference an assignment from another academic
+//    year, and an assignment can never reference a class/subject from
+//    another year, at the DATABASE level (not just application level).
+//    Optional composite FKs (Timetable.gradeId/classGroupId are nullable)
+//    work because SQLite FKs use MATCH SIMPLE semantics: a NULL FK column
+//    suspends that row's FK check; PostgreSQL behaves identically.
+//
+// 2. DELETION POLICY MATRIX (review: cascades could erase published history).
+//    Restrict (deletion blocked while referenced — archiving is the flow):
+//      published timetable history: TimetableLesson.assignment/room/teacher,
+//      Timetable.academicYear/grade/classGroup, Assignment.classGroup/subject
+//      /teacher/requiredRoom, TeacherDemand.academicYear/teacher/reviewer,
+//      SolverRun.academicYear/requestedBy, all User references
+//      (publishedById, verifiedById, approvedById, revokedById),
+//      Timetable.parentTimetable, AcademicYear.copiedFrom, Teacher.homeroom*
+//      via ClassGroup.homeroomTeacher (SetNull on the class side).
+//    SetNull (config preference evaporates, history row survives):
+//      ClassGroup.defaultRoom, Assignment.preferredRoom, Teacher.userId,
+//      SolverRun.timetableId, ConstraintException.demandItemId.
+//    Cascade (composition/config only, never published-history-bearing):
+//      Timetable->TimetableLesson (version lifecycle), Grade->ClassGroup,
+//      AcademicYear->Grade/Period/Assignment/AdminConstraint,
+//      TeacherQualification, DemandItem, RoomSubjectEligibility, Session,
+//      Notification, NotificationPreference, PublicLink.
+//
+// 3. CHECK CONSTRAINTS + PARTIAL UNIQUE INDEX (SQL migration only —
+//    Prisma does not model them; keep this list and the migration in sync):
+//      AcademicYear: startDate < endDate;
+//                    one isCurrent year per school (partial unique index
+//                    on (schoolId) WHERE isCurrent = 1)
+//      Period:               orderIndex >= 1
+//      ClassGroup:           capacity >= 1
+//      Subject:              maxBlockLength BETWEEN 1 AND 4
+//      Room:                 capacity >= 1
+//      Assignment:           weeklyLessonsApproved >= 1,
+//                            weeklyLessonsRequested >= 1 OR NULL,
+//                            maxBlockLength BETWEEN 1 AND 4
+//      TimetableLesson:      length BETWEEN 1 AND 4, dayIndex BETWEEN 0 AND 6,
+//                            periodIndex >= 1
+//      Timetable:            scope IN ('SCHOOL','GRADE','CLASS') AND the
+//                            canonical scope shape — SCHOOL: scopeKey='SCHOOL',
+//                            gradeId/classGroupId NULL; GRADE: gradeId NOT
+//                            NULL, classGroupId NULL, scopeKey='GRADE:'||gradeId;
+//                            CLASS: classGroupId NOT NULL, gradeId NULL,
+//                            scopeKey='CLASS:'||classGroupId (irrelevant
+//                            scope IDs are rejected, not silently accepted)
+//    AuditLog deliberately has NO FK to User: the append-only audit trail
+//    must survive user deletion and never be blocked by referential checks.
+// ─────────────────────────────────────────────────────────────────────────────
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Identity, access control and auditing
+// ─────────────────────────────────────────────────────────────────────────────
+
+model User {
+  id           String    @id @default(cuid())
+  // role: SUPER_ADMIN | ADMIN | TEACHER (see src/lib/rbac.ts)
+  role         String
+  username     String    @unique
+  email        String?   @unique
+  passwordHash String
+  // locale: ar | en (UI language preference)
+  locale       String    @default("ar")
+  // status: ACTIVE | DISABLED
+  status       String    @default("ACTIVE")
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime @updatedAt
+
+  sessions            Session[]
+  teacher             Teacher?
+  notifications       Notification[]
+  devices             DeviceRegistration[]
+  notificationPrefs   NotificationPreference[]
+  // history-preserving references (Restrict: a referenced user cannot be
+  // deleted; users are DISABLED, not deleted — ADR-015)
+  publishedTimetables Timetable[]
+  verifiedQualifications TeacherQualification[]
+  approvedExceptions   ConstraintException[] @relation("ConstraintExceptionApprovedBy")
+  revokedExceptions    ConstraintException[] @relation("ConstraintExceptionRevokedBy")
+  reviewedDemands      TeacherDemand[]
+  requestedSolverRuns  SolverRun[]
+
+  @@index([role])
+}
+
+model Session {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique // sha256 of the opaque cookie token
+  userId    String
+  expiresAt DateTime
+  revokedAt DateTime?
+  ip        String?
+  userAgent String?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  // NOTE: deliberately NO FK to User (ADR-012/015): the append-only audit
+  // trail must survive user deletion and must never be blocked by FK checks.
+  actorUserId String? // null = system action
+  actorRole   String?
+  // dotted action namespace, e.g. auth.login, timetable.publish
+  action      String
+  entityType  String?
+  entityId    String?
+  // serialized JSON snapshots of before/after (string on SQLite)
+  beforeJson  String?
+  afterJson   String?
+  ip          String?
+  userAgent   String?
+  requestId   String?
+  createdAt   DateTime @default(now())
+
+  @@index([actorUserId])
+  @@index([action])
+  @@index([entityType, entityId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// School configuration (single school per installation in Phase 1)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model School {
+  id           String   @id @default(cuid())
+  nameAr       String
+  nameEn       String
+  code         String   @unique
+  timezone     String   @default("Africa/Cairo")
+  defaultLocale String  @default("ar")
+  // supported UI locales, serialized JSON array e.g. ["ar","en"]
+  localesJson  String   @default("[\"ar\",\"en\"]")
+  // school days as day-of-week ints (0=Sunday..6=Saturday), serialized JSON;
+  // default Sun–Thu for Egypt
+  weekdaysJson String   @default("[0,1,2,3,4]")
+  logoUrl      String?
+  contactEmail String?
+  contactPhone String?
+  addressAr    String?
+  addressEn    String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  academicYears AcademicYear[]
+  rooms         Room[]
+}
+
+model AcademicYear {
+  id           String   @id @default(cuid())
+  schoolId     String
+  name         String // e.g. "2026–2027"
+  startDate    DateTime
+  endDate      DateTime
+  // status: DRAFT | ACTIVE | ARCHIVED
+  status       String   @default("DRAFT")
+  isCurrent    Boolean  @default(false)
+  copiedFromId String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  grades      Grade[]
+  subjects    Subject[]
+  assignments Assignment[]
+  periods     Period[]
+  demands     TeacherDemand[]
+  constraints AdminConstraint[]
+  timetables  Timetable[]
+  solverRuns  SolverRun[]
+  // years this one was copied from (lineage — Restrict, ADR-015)
+  copiedFrom   AcademicYear?  @relation("AcademicYearLineage", fields: [copiedFromId], references: [id], onDelete: Restrict)
+  copies       AcademicYear[] @relation("AcademicYearLineage")
+
+  // Restrict: a school with academic years must not be deletable in one
+  // step — archiving is an explicit, audited operation (ADR-001).
+  school School @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+
+  @@unique([schoolId, name])
+  // DB-enforced "at most one current year per school" is a PARTIAL unique
+  // index (schoolId) WHERE isCurrent = 1 — see the SQL migration; Prisma
+  // cannot express it. Application flows switch the current year inside a
+  // transaction (unset the old, set the new).
+}
+
+model Period {
+  id             String  @id @default(cuid())
+  academicYearId String
+  orderIndex     Int // 1-based position within the school day (CHECK >= 1)
+  nameAr         String
+  nameEn         String
+  startTime      String // "HH:MM" local school time
+  endTime        String
+  // kind: TEACHING | BREAK
+  kind           String  @default("TEACHING")
+  createdAt      DateTime @default(now())
+
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+
+  @@unique([academicYearId, orderIndex])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Academic structure: grades, classes, subjects
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Grade {
+  id             String   @id @default(cuid())
+  academicYearId String
+  level          Int // e.g. 4 for Grade 4
+  nameAr         String
+  nameEn         String
+  orderIndex     Int
+  archived       Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  classes    ClassGroup[]
+  timetables Timetable[]
+
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+
+  @@unique([academicYearId, level])
+  // composite-FK anchor (ADR-014): referenced by ClassGroup/Timetable as
+  // (id, academicYearId) so a class/timetable can never claim a grade from
+  // another academic year
+  @@unique([id, academicYearId])
+}
+
+model ClassGroup {
+  id                String   @id @default(cuid())
+  gradeId           String
+  // denormalized from Grade and kept DB-consistent by the composite FK
+  // below (ADR-014): a class can never drift to another year than its grade
+  academicYearId    String
+  code              String // e.g. "4/1"
+  nameAr            String
+  nameEn            String
+  capacity          Int      @default(40) // CHECK >= 1 (SQL migration)
+  orderIndex        Int      @default(1)
+  archived          Boolean  @default(false)
+  homeroomTeacherId String?
+  defaultRoomId     String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  grade      Grade        @relation(fields: [gradeId, academicYearId], references: [id, academicYearId], onDelete: Cascade)
+  // soft references — the class survives teacher/room deletion (SetNull);
+  // history-bearing references never use SetNull (ADR-015)
+  homeroomTeacher Teacher?  @relation("ClassGroupHomeroomTeacher", fields: [homeroomTeacherId], references: [id], onDelete: SetNull)
+  defaultRoom      Room?     @relation("ClassGroupDefaultRoom", fields: [defaultRoomId], references: [id], onDelete: SetNull)
+
+  assignments Assignment[]
+  publicLink  PublicLink?
+  timetables  Timetable[]
+
+  @@unique([gradeId, code])
+  @@unique([id, academicYearId])
+}
+
+model Subject {
+  id             String   @id @default(cuid())
+  academicYearId String
+  code           String // e.g. "MATH"
+  nameAr         String
+  nameEn         String
+  color          String   @default("#3AAFA9") // timetable display color
+  // maximum consecutive-period block length allowed for this subject
+  // (CHECK 1..4 — SQL migration)
+  maxBlockLength Int      @default(1)
+  // when true, lessons require a room whose type is suitable (e.g. lab)
+  requiresSpecialRoom Boolean @default(false)
+  // DECISION-19 (Phase C): soft-removal flag — deleting a referenced
+  // subject is Restricted (ADR-015), so archiving is the removal flow
+  // (same pattern as Grade.archived / ClassGroup.archived / Room.isActive)
+  archived     Boolean  @default(false)
+  notes          String?
+  createdAt      DateTime @default(now())
+
+  academicYear AcademicYear       @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  qualifications TeacherQualification[]
+  roomEligibility RoomSubjectEligibility[]
+  assignments   Assignment[]
+
+  @@unique([academicYearId, code])
+  // composite-FK anchor (ADR-014)
+  @@unique([id, academicYearId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// People, rooms and lesson assignments
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Teacher {
+  id           String   @id @default(cuid())
+  userId       String?  @unique // login account; null until account created
+  code         String   @unique
+  fullNameAr   String
+  fullNameEn   String
+  // status: ACTIVE | ON_LEAVE | ARCHIVED (archiving is the removal flow —
+  // teachers referenced by assignments/demands/history cannot be deleted)
+  status       String   @default("ACTIVE")
+  maxWeeklyLessons   Int? // administrative workload cap (hard constraint)
+  maxConsecutivePeriods Int? // e.g. 3 in a row max
+  // serialized JSON: [{ "degree": "...", "field": "..." }]
+  qualificationsJson String?
+  // DECISION-18 (Phase C): serialized availability, canonical structure
+  //   { "unavailableDays": number[],                              // dayIndex 0..6
+  //     "unavailablePeriods": [{ "day": number, "periods": number[] }] }
+  // where periods reference Period.orderIndex (canonical, ADR-011).
+  // Structurally validated on write (src/lib/validation.ts); semantics are
+  // re-checked against the actual period structure by the Phase E solver
+  // dataset builder. Mirrors Room.availabilityJson.
+  availabilityJson String?
+  notes        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user         User?    @relation(fields: [userId], references: [id])
+  qualifications TeacherQualification[]
+  demands      TeacherDemand[]
+  assignments  Assignment[]
+  homeroomClasses ClassGroup[] @relation("ClassGroupHomeroomTeacher")
+  lessons      TimetableLesson[]
+}
+
+model TeacherQualification {
+  id         String   @id @default(cuid())
+  teacherId  String
+  subjectId  String
+  // status: PENDING | VERIFIED | REJECTED — eligibility gate for scheduling
+  status     String   @default("PENDING")
+  verifiedById String?
+  verifiedAt  DateTime?
+  createdAt   DateTime @default(now())
+
+  teacher Teacher @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  subject Subject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  // Restrict: verifier attribution is a historical record (ADR-015)
+  verifiedBy User?  @relation(fields: [verifiedById], references: [id], onDelete: Restrict)
+
+  @@unique([teacherId, subjectId])
+}
+
+model Room {
+  id        String   @id @default(cuid())
+  schoolId  String
+  code      String   @unique
+  nameAr    String
+  nameEn    String
+  // type: CLASSROOM | SCIENCE_LAB | COMPUTER_LAB | SPORTS | LIBRARY | OTHER
+  type      String   @default("CLASSROOM")
+  capacity  Int      @default(40) // CHECK >= 1 (SQL migration)
+  // serialized JSON: equipment metadata
+  equipmentJson String?
+  // serialized JSON: unavailable periods e.g. [{"day":0,"period":1}]
+  availabilityJson String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  eligibleSubjects RoomSubjectEligibility[]
+  defaultForClasses ClassGroup[] @relation("ClassGroupDefaultRoom")
+  requiredByAssignments Assignment[] @relation("AssignmentRequiredRoom")
+  preferredByAssignments Assignment[] @relation("AssignmentPreferredRoom")
+  lessons   TimetableLesson[]
+
+  @@index([schoolId])
+}
+
+model RoomSubjectEligibility {
+  roomId    String
+  subjectId String
+
+  room    Room    @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  subject Subject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+
+  @@id([roomId, subjectId])
+}
+
+/// Lesson requirement: class × subject × teacher × weekly count.
+/// Multiple teachers may teach the same subject in the same class
+/// (multiple rows with different teacherId).
+model Assignment {
+  id          String   @id @default(cuid())
+  academicYearId String
+  classGroupId String
+  subjectId   String
+  teacherId   String
+  weeklyLessonsApproved Int // CHECK >= 1 (SQL migration) — the count the
+  // scheduling engine must satisfy (weekly REQUIRED PERIODS, ADR-011)
+  // teacher-submitted request awaiting admin review (requested vs approved)
+  weeklyLessonsRequested Int? // CHECK >= 1 OR NULL (SQL migration)
+  requestedNote String?
+  requestedAt  DateTime?
+  // block length policy for this assignment (CHECK 1..4; ≤ subject.maxBlockLength — SQL migration)
+  maxBlockLength      Int  @default(1)
+  requiredRoomId String? // mandatory special room — Restrict (ADR-015)
+  preferredRoomId String? // soft room preference — SetNull on room delete
+  // status: DRAFT | ACTIVE
+  status      String   @default("ACTIVE")
+  notes       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  // Composite FKs (ADR-014): the class AND the subject must belong to the
+  // SAME academic year as this assignment — enforced by the database, not
+  // just application code. Restrict: deleting a class/subject that carries
+  // assignments would erase history (ADR-015).
+  classGroup   ClassGroup   @relation(fields: [classGroupId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
+  subject      Subject      @relation(fields: [subjectId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
+  teacher      Teacher      @relation(fields: [teacherId], references: [id], onDelete: Restrict)
+  // Restrict: a room that is MANDATORY for an assignment must be edited
+  // away explicitly before the room can be deleted (ADR-015)
+  requiredRoom  Room? @relation("AssignmentRequiredRoom", fields: [requiredRoomId], references: [id], onDelete: Restrict)
+  preferredRoom Room? @relation("AssignmentPreferredRoom", fields: [preferredRoomId], references: [id], onDelete: SetNull)
+
+  lessons TimetableLesson[]
+
+  @@unique([classGroupId, subjectId, teacherId])
+  // composite-FK anchor for TimetableLesson (ADR-014)
+  @@unique([id, academicYearId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Teacher demand management (AI-interpreted, admin-reviewed)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model TeacherDemand {
+  id             String   @id @default(cuid())
+  teacherId      String
+  academicYearId String
+  // ORIGINAL text preserved verbatim (never overwritten)
+  originalText  String
+  // language of submission: ar | en | mixed
+  language       String
+  submittedAt    DateTime @default(now())
+  // serialized structured interpretation produced by the AI layer;
+  // pending administrative review (Phase D)
+  aiInterpretationJson String?
+  // aiStatus: NOT_PROCESSED | PROCESSED | ERROR
+  aiStatus       String   @default("NOT_PROCESSED")
+  aiConfidence   Float?
+  aiModel        String? // provider/model id that produced the interpretation
+  // reviewStatus: PENDING | APPROVED | REJECTED
+  reviewStatus   String   @default("PENDING")
+  reviewerId     String?
+  reviewedAt     DateTime?
+  adminComment   String?
+  createdAt      DateTime @default(now())
+
+  // Restrict (ADR-015): teacher demand originals are historical records —
+  // deleting the teacher or the year must not erase them; teachers get
+  // ARCHIVED status instead of deletion
+  teacher Teacher @relation(fields: [teacherId], references: [id], onDelete: Restrict)
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  // Restrict: reviewer attribution is a historical record
+  reviewer User? @relation(fields: [reviewerId], references: [id], onDelete: Restrict)
+  items   DemandItem[]
+
+  @@index([teacherId])
+  @@index([reviewStatus])
+}
+
+/// One structured rule extracted from a demand (created by AI or admin).
+model DemandItem {
+  id        String  @id @default(cuid())
+  demandId  String
+  // category: UNAVAILABILITY | DAY_PREFERENCE | PERIOD_PREFERENCE |
+  //           BLOCK_PREFERENCE | LESSON_COUNT_REQUEST | NOTE
+  category  String
+  // severity: MANDATORY | STRONG | FLEXIBLE | INFO (mandatory = hard constraint)
+  severity  String
+  // serialized JSON payload, e.g.
+  // {"day":0,"periods":[1,2]} or {"deltaLessons":+1,"subjectCode":"MATH"}
+  payloadJson String
+  // active = included in the scheduling dataset (only after admin approval)
+  active    Boolean @default(false)
+  createdAt DateTime @default(now())
+
+  demand TeacherDemand @relation(fields: [demandId], references: [id], onDelete: Cascade)
+  constraintException ConstraintException?
+
+  @@index([demandId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Administrative constraints and protected exceptions
+// ─────────────────────────────────────────────────────────────────────────────
+
+model AdminConstraint {
+  id            String  @id @default(cuid())
+  academicYearId String
+  nameAr        String
+  nameEn        String?
+  // scope: SCHOOL | GRADE | CLASS | TEACHER | SUBJECT | ROOM
+  scope         String  @default("SCHOOL")
+  // serialized JSON target ids for the scope
+  targetJson    String?
+  // type: MAX_WEEKLY_LOAD | MAX_DAILY_LESSONS | MIN_DAILY_LESSONS |
+  //       MAX_CONSECUTIVE_PERIODS | FORBIDDEN_SLOT | MANDATORY_ROOM |
+  //       SUBJECT_DISTRIBUTION | OTHER
+  type          String
+  // serialized JSON parameters (thresholds, days, periods...)
+  paramsJson    String
+  // hard constraints are never violated by the solver; soft ones carry weight
+  isHard       Boolean @default(true)
+  weight       Int? // soft-constraint weight, configurable priority
+  active       Boolean @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  exceptions   ConstraintException[]
+
+  @@index([academicYearId])
+}
+
+/// Explicit, audited exception to an administrative constraint.
+/// The original constraint is never deleted or silently modified.
+model ConstraintException {
+  id            String   @id @default(cuid())
+  constraintId  String
+  demandItemId  String?  @unique // the teacher demand item that motivated it
+  approvedById  String
+  reason        String // mandatory human justification
+  // serialized JSON: affected teacher/class/subject/periods
+  affectsJson   String
+  // status: ACTIVE | REVOKED
+  status        String   @default("ACTIVE")
+  approvedAt    DateTime @default(now())
+  revokedAt     DateTime?
+  revokedById   String?
+
+  constraint AdminConstraint @relation(fields: [constraintId], references: [id], onDelete: Restrict)
+  demandItem DemandItem?    @relation(fields: [demandItemId], references: [id], onDelete: SetNull)
+  // Restrict (ADR-015): approver/revoker attribution is a historical record
+  approvedBy User? @relation("ConstraintExceptionApprovedBy", fields: [approvedById], references: [id], onDelete: Restrict)
+  revokedBy  User? @relation("ConstraintExceptionRevokedBy", fields: [revokedById], references: [id], onDelete: Restrict)
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Timetables, versions and solver runs
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Timetable {
+  id            String   @id @default(cuid())
+  academicYearId String
+  // scope: SCHOOL | GRADE | CLASS (CHECK: canonical shape — SQL migration)
+  scope         String
+  gradeId       String? // set when scope=GRADE
+  classGroupId  String? // set when scope=CLASS
+  // ADR-010 (review correction D1): the previous
+  // @@unique([academicYearId, scope, gradeId, classGroupId, versionLabel])
+  // NEVER fired for GRADE/CLASS rows because SQLite AND PostgreSQL treat
+  // NULLs as distinct inside unique indexes — duplicate scope+version rows
+  // were insertable. scopeKey is the canonical NON-NULL encoding of the
+  // scope triple ("SCHOOL" | "GRADE:<id>" | "CLASS:<id>"), built and
+  // validated by src/lib/validation.ts timetableScopeKey(). Write paths
+  // must set it; it is the actual collision-prevention constraint. A SQL
+  // CHECK (see migration) additionally enforces the canonical scope shape:
+  // irrelevant scope IDs and inconsistent scopeKeys are rejected.
+  scopeKey      String   @default("SCHOOL")
+  versionLabel  String // e.g. "1.0"
+  // status: DRAFT | VALIDATED | PUBLISHED | ARCHIVED
+  status        String   @default("DRAFT")
+  parentTimetableId String? // previous version this one derives from
+  // generatedBy: SOLVER | MANUAL | PARTIAL_REGEN
+  generatedBy   String   @default("SOLVER")
+  checksum      String? // content digest for version comparison
+  publishedAt    DateTime?
+  publishedById  String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  // Restrict (ADR-015): deleting an academic year must not cascade-erase
+  // published timetable history — years are ARCHIVED, not deleted
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  // Composite FKs (ADR-014): a GRADE/CLASS-scoped timetable's grade/class
+  // must belong to the SAME academic year. Optional composite FKs are legal
+  // under SQLite/PostgreSQL MATCH SIMPLE semantics (NULL column suspends
+  // the row's check — exactly the SCHOOL-scope case).
+  grade      Grade?      @relation(fields: [gradeId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
+  classGroup ClassGroup? @relation(fields: [classGroupId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
+  // Restrict: lineage must not be silently broken by deleting the parent
+  // version; prune newest-first or re-point explicitly (admin tooling)
+  parentTimetable Timetable?   @relation("TimetableLineage", fields: [parentTimetableId], references: [id], onDelete: Restrict)
+  childTimetables Timetable[] @relation("TimetableLineage")
+  // Restrict: publication attribution is a historical record
+  publishedBy User? @relation(fields: [publishedById], references: [id], onDelete: Restrict)
+
+  lessons      TimetableLesson[]
+  solverRuns   SolverRun[]
+
+  @@unique([academicYearId, scopeKey, versionLabel])
+  // composite-FK anchor for TimetableLesson (ADR-014)
+  @@unique([id, academicYearId])
+}
+
+/// A placed lesson session. Canonical semantics (ADR-011, tested in
+/// src/lib/scheduling/semantics.ts):
+///   * periodIndex = Period.orderIndex of the FIRST covered period (the
+///     school-day position INCLUDING breaks — seed: orders 1-4 teaching,
+///     5 break, 6-9 teaching);
+///   * length = consecutive TEACHING periods spanned (1..4, CHECK-enforced,
+///     capped by assignment+subject maxBlockLength);
+///   * Σ lesson.length per assignment == weeklyLessonsApproved (weekly
+///     required periods — blocks consume periods, not extra rows);
+///   * blocks may never cover a BREAK or non-consecutive orderIndex.
+/// NOTE: @@index([timetableId, dayIndex, periodIndex]) is a plain QUERY
+/// index — it does NOT prevent slot collisions (review finding S3).
+/// Collision-freedom is enforced by validateTimetableLessons() on every
+/// write path; the PostgreSQL target adds an EXCLUDE constraint over the
+/// covered period range (migration item, ADR-010).
+model TimetableLesson {
+  id           String   @id @default(cuid())
+  timetableId  String
+  assignmentId String
+  // denormalized from Assignment/Timetable and kept DB-consistent by BOTH
+  // composite FKs below (ADR-014): the assignment's year and the
+  // timetable's year must BOTH equal this value — a lesson can never
+  // reference an assignment from another academic year than its timetable
+  academicYearId String
+  dayIndex     Int // 0=Sunday..6=Saturday (CHECK 0..6 — SQL migration)
+  periodIndex  Int // Period.orderIndex of the first occupied period (CHECK >= 1)
+  length       Int @default(1) // consecutive periods occupied (CHECK 1..4)
+  roomId       String?
+  // teacher at execution time (may differ from assignment after manual edit)
+  teacherId    String?
+  isLocked     Boolean  @default(false) // pinned against regeneration (rule 7)
+  // source: GENERATED | MANUAL | REGEN
+  source       String   @default("GENERATED")
+  seq          Int // lesson instance index within the assignment
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  timetable  Timetable  @relation(fields: [timetableId, academicYearId], references: [id, academicYearId], onDelete: Cascade)
+  // Restrict (ADR-015 — review correction): deleting an assignment must NOT
+  // cascade-delete the lessons of published timetables; the assignment
+  // must be archived/dissolved explicitly first
+  assignment Assignment @relation(fields: [assignmentId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
+  // Restrict: published history keeps its room/teacher references; rooms
+  // and teachers get deactivated/archived instead of deleted
+  room       Room?    @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  teacher    Teacher? @relation(fields: [teacherId], references: [id], onDelete: Restrict)
+
+  @@unique([timetableId, assignmentId, seq])
+  @@index([timetableId, dayIndex, periodIndex])
+}
+
+model SolverRun {
+  id             String   @id @default(cuid())
+  academicYearId String
+  // serialized JSON scope: {"kind":"FULL"} or {"kind":"CLASS","id":...}
+  scopeJson      String
+  // serialized JSON solver parameters incl. or-tools version, workers, seed
+  paramsJson     String
+  // status: QUEUED | RUNNING | COMPLETED | FAILED | TIMEOUT
+  status         String   @default("QUEUED")
+  // resultStatus: OPTIMAL | FEASIBLE | INFEASIBLE | UNKNOWN
+  resultStatus   String?
+  objectiveValue Float?
+  hardViolations Int?
+  softPenalty    Float?
+  durationMs     Int?
+  // serialized JSON: report summary, unsatisfied preferences, conflicts
+  logJson        String?
+  timetableId    String? // produced draft version
+  requestedById  String?
+  createdAt      DateTime @default(now())
+
+  // Restrict (ADR-015): solver run history is an audit artifact
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  timetable    Timetable?   @relation(fields: [timetableId], references: [id], onDelete: SetNull)
+  requestedBy  User?        @relation(fields: [requestedById], references: [id], onDelete: Restrict)
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Notifications and public read-only class timetables (QR)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Notification {
+  id          String    @id @default(cuid())
+  userId      String
+  // category: TIMETABLE_PUBLISHED | DEMAND_REVIEWED | ANNOUNCEMENT | SYSTEM
+  category    String
+  titleAr     String
+  titleEn     String
+  bodyAr      String?
+  bodyEn      String?
+  payloadJson String?
+  // entity reference for navigation (e.g. entityType "timetable", entityId <id>)
+  entityType  String?
+  entityId    String?
+  // idempotency: the SAME application event (event id) retried after a
+  // partial failure must not produce a second notification for this user.
+  // NULL = no dedup (multiple rows allowed; SQLite/PG treat NULLs distinct).
+  dedupKey    String?
+  readAt      DateTime?
+  // optional expiry: expired notifications are hidden from listings
+  expiresAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  user       User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  outboxes   NotificationOutbox[]
+
+  @@unique([userId, dedupKey])
+  @@index([userId, readAt])
+  @@index([expiresAt])
+}
+
+model NotificationPreference {
+  id         String    @id @default(cuid())
+  userId     String
+  category   String
+  enabled    Boolean   @default(true)
+  // temporary mute (e.g. exam week); honored by the BACKEND dispatcher
+  mutedUntil DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, category])
+}
+
+model NotificationOutbox {
+  id             String    @id @default(cuid())
+  notificationId String
+  // PENDING | SENT | FAILED (FAILED after max attempts; kept for inspection)
+  status         String    @default("PENDING")
+  attempts       Int       @default(0)
+  nextAttemptAt  DateTime  @default(now())
+  lastError      String?
+  createdAt      DateTime  @default(now())
+  sentAt         DateTime?
+
+  notification Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  deliveries  NotificationDelivery[]
+
+  @@index([status, nextAttemptAt])
+}
+
+model DeviceRegistration {
+  id                String    @id @default(cuid())
+  userId            String
+  // provider: "fcm" (provider-independent interface — see push-providers.ts)
+  provider          String
+  // push token (FCM registration token). Revoked/invalid tokens are
+  // deactivated and never retried.
+  token             String
+  platform          String?
+  active            Boolean   @default(true)
+  lastSeenAt        DateTime  @default(now())
+  deactivatedAt     DateTime?
+  deactivatedReason String?
+  createdAt         DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, token])
+  @@index([userId])
+}
+
+model NotificationDelivery {
+  id        String   @id @default(cuid())
+  outboxId  String
+  provider  String
+  // SENT | FAILED | FAILED_PERMANENT | SKIPPED_MUTED | SKIPPED_NO_PROVIDER
+  status    String
+  detail    String?
+  createdAt DateTime @default(now())
+
+  outbox NotificationOutbox @relation(fields: [outboxId], references: [id], onDelete: Cascade)
+
+  @@index([outboxId])
+  @@index([status, createdAt])
+}
+
+model PublicLink {
+  id         String  @id @default(cuid())
+  classGroupId String @unique
+  // opaque 32-byte URL-safe token used in /public/t/<token> (QR target)
+  token      String   @unique
+  enabled    Boolean  @default(true)
+  // serialized JSON of publicly visible fields:
+  // e.g. ["grade","class","subjects","teachers","rooms","times","updated"]
+  visibleFieldsJson String @default("[\"grade\",\"class\",\"subjects\",\"times\",\"updated\"]")
+  lastRegeneratedAt  DateTime @default(now())
+  // revocation timestamp (enabled=false): previously issued QR codes stop
+  // resolving immediately; regeneration mints a NEW token.
+  revokedAt  DateTime?
+  // optional hard expiry for time-boxed sharing
+  expiresAt DateTime?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  classGroup ClassGroup @relation(fields: [classGroupId], references: [id], onDelete: Cascade)
+}

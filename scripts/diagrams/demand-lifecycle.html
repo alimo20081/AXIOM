@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  :root { --text: #111827; --text-sub: #6B7280; --border: #E5E7EB; --connector: #94A3B8; }
+  body { font-family: -apple-system, "Segoe UI", system-ui, sans-serif; background: #FFFFFF; color: var(--text); }
+  #root { width: fit-content; min-width: 880px; max-width: 1080px; margin: 0 auto; padding: 48px 44px; }
+  .flow-title { font-size: 24px; font-weight: 700; text-align: center; }
+  .flow-subtitle { font-size: 14px; color: var(--text-sub); text-align: center; margin-top: 8px; margin-bottom: 36px; }
+
+  .phase-group { background: #F8FAFC; border-radius: 12px; padding: 20px 24px; }
+  .phase-title { font-size: 16px; font-weight: 700; padding: 10px 16px; border-radius: 8px; margin-bottom: 14px; }
+  .phase-steps { display: flex; flex-direction: column; gap: 8px; padding-left: 12px; }
+  .phase-step { font-size: 14px; color: var(--text); padding: 9px 14px; background: #FFFFFF; border-radius: 6px; border: 1px solid var(--border); line-height: 1.5; }
+  .phase-step .step-num { display: inline-block; width: 22px; height: 22px; line-height: 22px; text-align: center; border-radius: 50%; font-size: 12px; font-weight: 600; margin-right: 8px; }
+  .phase-step .extra { color: var(--text-sub); font-size: 12.5px; }
+  .phase-step.gate { background: #FFF7ED; border: 1.5px solid #F59E0B; }
+  .phase-step.final { background: #F0FDF4; border: 1.5px solid #10B981; }
+
+  /* Scheme A: same-hue blue-gray progression, 4 phases */
+  .phase-1 .phase-title { background: #F0F4F8; color: #334155; border-left: 4px solid #64748B; }
+  .phase-1 .step-num { background: #E2E8F0; color: #475569; }
+  .phase-2 .phase-title { background: #E8EDF2; color: #1E3A5F; border-left: 4px solid #5B7A99; }
+  .phase-2 .step-num { background: #DBEAFE; color: #1E3A5F; }
+  .phase-3 .phase-title { background: #E0E7EF; color: #1E3050; border-left: 4px solid #4A6B8A; }
+  .phase-3 .step-num { background: #D0D9E4; color: #1E3050; }
+  .phase-4 .phase-title { background: #D8E0EA; color: #172540; border-left: 4px solid #3A5C7A; }
+  .phase-4 .step-num { background: #C7D2E0; color: #172540; }
+
+  .arrow { text-align: center; color: var(--connector); font-size: 24px; margin: 8px 0; }
+  .legend { display: flex; gap: 22px; justify-content: center; margin-top: 32px; padding: 14px 24px; background: #F9FAFB; border-radius: 8px; border: 1px solid #E5E7EB; }
+  .legend-item { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #4B5563; }
+  .lg { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid #94A3B8; background: #FFFFFF; }
+  .lg.gate { border-color: #F59E0B; background: #FFF7ED; }
+  .lg.final { border-color: #10B981; background: #F0FDF4; }
+</style>
+</head>
+<body>
+<div id="root">
+  <div class="flow-title">AXIOM — Teacher Demand Lifecycle (AI-interpreted, admin-governed)</div>
+  <div class="flow-subtitle">Original multilingual text is never modified · uncertain interpretations are never applied silently · every consequential action is audited</div>
+
+  <div class="phase-group phase-1">
+    <div class="phase-title">PHASE 1 — Teacher submission (Arabic, English, or mixed)</div>
+    <div class="phase-steps">
+      <div class="phase-step"><span class="step-num">1</span>Teacher writes the demand in natural language <span class="extra">(e.g. &#8220;I cannot teach on Sunday&#8230;&#8221; / &#8220;&#1604;&#1575; &#1571;&#1587;&#1578;&#1591;&#1610;&#1593; &#1575;&#1604;&#1578;&#1583;&#1585;&#1610;&#1587; &#1610;&#1608;&#1605; &#1575;&#1604;&#1571;&#1581;&#1583;&#8220;)</span></div>
+      <div class="phase-step"><span class="step-num">2</span>System stores the <b>original text verbatim</b> (immutable) with submission date, teacher, and detected language</div>
+      <div class="phase-step"><span class="step-num">3</span>Teachers cannot edit after submission; corrections go through the administration <span class="extra">(by design)</span></div>
+    </div>
+  </div>
+  <div class="arrow">&#8595;</div>
+
+  <div class="phase-group phase-2">
+    <div class="phase-title">PHASE 2 — AI interpretation (provider-independent, schema-validated)</div>
+    <div class="phase-steps">
+      <div class="phase-step"><span class="step-num">4</span>Pluggable AI provider parses the original text into structured demand items <span class="extra">(JSON schema, strict validation &#8212; AI output is untrusted input)</span></div>
+      <div class="phase-step"><span class="step-num">5</span>Each item gets a category <span class="extra">(unavailability, day/period preference, block preference, lesson-count request, note)</span> and a severity <span class="extra">(mandatory / strong / flexible / informational)</span></div>
+      <div class="phase-step"><span class="step-num">6</span>Ambiguity and low confidence are flagged, never hidden &#8212; confidence score and model id stored</div>
+    </div>
+  </div>
+  <div class="arrow">&#8595;</div>
+
+  <div class="phase-group phase-3">
+    <div class="phase-title">PHASE 3 — Administrative review (decision authority stays human)</div>
+    <div class="phase-steps">
+      <div class="phase-step"><span class="step-num">7</span>Admin sees interpretation <b>side-by-side with the original text</b>; can approve, edit, or reject items</div>
+      <div class="phase-step gate"><span class="step-num">8</span>If an item conflicts with an administrative constraint: explain the clash (teacher, class, periods) and either reject &#8212; or record an <b>explicit exception</b> (who approved, when, why, what it affects) <span class="extra">the original constraint is never silently modified</span></div>
+      <div class="phase-step"><span class="step-num">9</span>Lesson-count requests update requestedWeeklyLessons; only admin approval changes approvedWeeklyLessons</div>
+    </div>
+  </div>
+  <div class="arrow">&#8595;</div>
+
+  <div class="phase-group phase-4">
+    <div class="phase-title">PHASE 4 — Activation in the scheduling dataset</div>
+    <div class="phase-steps">
+      <div class="phase-step final"><span class="step-num">10</span>Approved items become <b>active scheduling rules</b>: mandatory &#8594; hard constraints; strong/flexible &#8594; weighted soft constraints; notes &#8594; context only</div>
+      <div class="phase-step final"><span class="step-num">11</span>Every step is audited: submission, interpretation, review, approval, rejection, exceptions</div>
+    </div>
+  </div>
+
+  <div class="legend">
+    <div class="legend-item"><div class="lg"></div>standard step</div>
+    <div class="legend-item"><div class="lg gate"></div>decision / exception gate</div>
+    <div class="legend-item"><div class="lg final"></div>dataset-activating step</div>
+  </div>
+</div>
+</body>
+</html>

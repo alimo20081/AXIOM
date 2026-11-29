@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  :root {
+    --text: #111827; --text-sub: #6B7280; --border: #E5E7EB;
+    --connector: #94A3B8; --accent: #3B82F6;
+  }
+  body { font-family: -apple-system, "Segoe UI", system-ui, sans-serif; background: #FFFFFF; color: var(--text); -webkit-font-smoothing: antialiased; }
+  #root { width: fit-content; min-width: 1150px; margin: 0 auto; padding: 48px 44px; }
+  .arch-title { font-size: 24px; font-weight: 700; text-align: center; }
+  .arch-subtitle { font-size: 14px; color: var(--text-sub); text-align: center; margin-top: 8px; margin-bottom: 36px; }
+
+  .layer { border-radius: 12px; padding: 18px 22px 20px; margin: 0; }
+  .layer-label { font-size: 15px; font-weight: 700; padding: 9px 14px; border-radius: 8px; margin-bottom: 14px; letter-spacing: .2px; }
+  .layer-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+  .node {
+    background: #FFFFFF; border: 1.5px solid #94A3B8; border-radius: 8px;
+    padding: 12px 14px; min-height: 78px; display: flex; flex-direction: column; justify-content: center;
+    box-shadow: 0 1px 2px rgba(0,0,0,.05);
+  }
+  .node .n-title { font-size: 13.5px; font-weight: 600; line-height: 1.35; }
+  .node .n-desc { font-size: 11.5px; color: var(--text-sub); margin-top: 4px; line-height: 1.45; }
+  .node.hub { border: 2px solid #3B82F6; background: #EFF6FF; }
+  .node.safe { border-style: dashed; }
+
+  /* same-hue blue-gray progression (no rainbow) */
+  .l1 { background: #F0F4F8; } .l1 .layer-label { color: #334155; border-left: 4px solid #64748B; }
+  .l2 { background: #E8EDF2; } .l2 .layer-label { color: #1E3A5F; border-left: 4px solid #5B7A99; }
+  .l3 { background: #E0E7EF; } .l3 .layer-label { color: #1E3050; border-left: 4px solid #4A6B8A; }
+  .l4 { background: #D8E0EA; } .l4 .layer-label { color: #172540; border-left: 4px solid #3A5C7A; }
+  .l5 { background: #D0D9E4; } .l5 .layer-label { color: #141F36; border-left: 4px solid #2B4E6C; }
+
+  .arrow-wrap { text-align: center; margin: 6px 0; }
+  .arrow { color: var(--connector); font-size: 22px; line-height: 1; }
+  .arrow-note { font-size: 12px; color: var(--text-sub); display: inline-block; margin-left: 10px; vertical-align: 4px; }
+  .legend { display: flex; gap: 26px; justify-content: center; margin-top: 34px; padding: 14px 24px; background: #F9FAFB; border-radius: 8px; border: 1px solid #E5E7EB; }
+  .legend-item { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #4B5563; }
+  .legend-dot { width: 12px; height: 12px; border-radius: 3px; border: 2px solid #3B82F6; background: #EFF6FF; }
+  .legend-dot.reg { border-color: #94A3B8; background: #FFFFFF; }
+  .legend-dot.ext { border-color: #94A3B8; background: #FFFFFF; border-style: dashed; }
+</style>
+</head>
+<body>
+<div id="root">
+  <div class="arch-title">AXIOM — System Architecture (Phase B baseline, modular monolith)</div>
+  <div class="arch-subtitle">Single school per installation · deterministic solver sidecar · provider-independent AI · Arabic-first UI</div>
+
+  <div class="layer l1">
+    <div class="layer-label">CLIENT LAYER</div>
+    <div class="layer-grid">
+      <div class="node"><div class="n-title">Admin Web Console</div><div class="n-desc">Full configuration, review, editor (RTL/LTR)</div></div>
+      <div class="node"><div class="n-title">Teacher Web + Android</div><div class="n-desc">Capacitor wrapper, simple portal, push</div></div>
+      <div class="node safe"><div class="n-title">Public Class Page</div><div class="n-desc">QR token, read-only, no accounts</div></div>
+      <div class="node safe"><div class="n-title">AI Assistant Client</div><div class="n-desc">OpenCode / any MCP client</div></div>
+    </div>
+  </div>
+
+  <div class="arrow-wrap"><span class="arrow">&#8595;</span><span class="arrow-note">HTTPS · session cookie (HttpOnly) · server-rendered Arabic/English</span></div>
+
+  <div class="layer l2">
+    <div class="layer-label">APPLICATION — NEXT.JS MODULAR MONOLITH (TypeScript, backend-enforced RBAC)</div>
+    <div class="layer-grid">
+      <div class="node hub"><div class="n-title">API Modules + SSR UI</div><div class="n-desc">Single deployable, module boundaries per domain</div></div>
+      <div class="node"><div class="n-title">Auth &amp; RBAC</div><div class="n-desc">scrypt, sessions, permission matrix</div></div>
+      <div class="node"><div class="n-title">Demand Review</div><div class="n-desc">Original text preserved; admin approval</div></div>
+      <div class="node"><div class="n-title">Timetable &amp; Versions</div><div class="n-desc">Draft &#8594; validated &#8594; published, locks</div></div>
+      <div class="node"><div class="n-title">Audit Log</div><div class="n-desc">Append-only, every consequential op</div></div>
+      <div class="node"><div class="n-title">i18n ar / en</div><div class="n-desc">RTL/LTR switch, bilingual data</div></div>
+      <div class="node"><div class="n-title">Notifications</div><div class="n-desc">Categories, muting preferences</div></div>
+      <div class="node"><div class="n-title">QR / Public Links</div><div class="n-desc">Opaque per-class tokens</div></div>
+    </div>
+  </div>
+
+  <div class="arrow-wrap"><span class="arrow">&#8595;</span><span class="arrow-note">JSON over HTTP (documented contract) · MCP JSON-RPC (whitelisted tools)</span></div>
+
+  <div class="layer l3">
+    <div class="layer-label">DOMAIN SERVICES</div>
+    <div class="layer-grid">
+      <div class="node hub"><div class="n-title">Solver Service — Python + OR-Tools CP-SAT</div><div class="n-desc">Deterministic generation, assumptions-based infeasibility explanation, independent validator, partial regeneration with locked lessons</div></div>
+      <div class="node"><div class="n-title">AI Provider Adapter</div><div class="n-desc">Pluggable providers, strict schema validation of output</div></div>
+      <div class="node"><div class="n-title">MCP Server</div><div class="n-desc">Read/compute tools; consequential tools require backend authorization + approval</div></div>
+      <div class="node safe"><div class="n-title">Validation Gate</div><div class="n-desc">No timetable is published without passing the independent validator</div></div>
+    </div>
+  </div>
+
+  <div class="arrow-wrap"><span class="arrow">&#8595;</span><span class="arrow-note">Prisma ORM · TLS</span></div>
+
+  <div class="layer l4">
+    <div class="layer-label">DATA LAYER</div>
+    <div class="layer-grid">
+      <div class="node hub"><div class="n-title">PostgreSQL (production)</div><div class="n-desc">21-model schema: school config, academic structure, demands, constraints, timetables, versions, audit; SQLite in sandbox</div></div>
+      <div class="node"><div class="n-title">Backups &amp; Restore</div><div class="n-desc">Scheduled, restore to previous published versions</div></div>
+      <div class="node safe"><div class="n-title">Audit Trail</div><div class="n-desc">Append-only event store</div></div>
+      <div class="node safe"><div class="n-title">Published Timetable Archive</div><div class="n-desc">Immutable published versions</div></div>
+    </div>
+  </div>
+
+  <div class="arrow-wrap"><span class="arrow">&#8595;</span><span class="arrow-note">outbound only</span></div>
+
+  <div class="layer l5">
+    <div class="layer-label">EXTERNAL INTEGRATIONS</div>
+    <div class="layer-grid">
+      <div class="node safe"><div class="n-title">Firebase Cloud Messaging</div><div class="n-desc">Android push notifications</div></div>
+      <div class="node safe"><div class="n-title">AI Provider APIs</div><div class="n-desc">OpenAI-compatible endpoints, configurable per installation</div></div>
+      <div class="node safe"><div class="n-title">PDF / Excel Export</div><div class="n-desc">Chromium HTML&#8594;PDF for Arabic shaping (Phase H)</div></div>
+      <div class="node safe"><div class="n-title">QR Code Generation</div><div class="n-desc">Class posters, regenerable tokens</div></div>
+    </div>
+  </div>
+
+  <div class="legend">
+    <div class="legend-item"><div class="legend-dot"></div>core module (Phase B present or fully designed)</div>
+    <div class="legend-item"><div class="legend-dot reg"></div>planned module (later phase)</div>
+    <div class="legend-item"><div class="legend-dot ext"></div>external / no-auth boundary</div>
+  </div>
+</div>
+</body>
+</html>

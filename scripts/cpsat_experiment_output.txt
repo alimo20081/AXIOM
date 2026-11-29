@@ -1,0 +1,148 @@
+======================================================================
+EXPERIMENT 1: solve + independent validation (single-period)
+======================================================================
+status=OPTIMAL  time=0.127s  lessons=50
+independent validation: PASS
+solution digest: 90c088472a502f4a
+
+Timetable preview for class 4/1:
+           Sun        Mon        Tue        Wed        Thu   
+P1       English    English    Arabic      Math         -    
+P2       English     Math      Arabic      Math         -    
+P3          -       Science    Arabic      Math         -    
+P4       Science     Math         -          -          -    
+P5       Science    Arabic        -          -          -    
+P6          -       Arabic        -          -       English 
+P7          -          -          -          -          -    
+RESULT experiment_1=PASS
+
+======================================================================
+EXPERIMENT 1b: block-aware model (break inside the day)
+======================================================================
+status=OPTIMAL  sessions=19
+independent validation: PASS
+weekly periods placed=24 (Σ block lengths)
+Ahmed Sunday blocks in solution: 0 (PASS — unavailability respected)
+validator rejects Ahmed-on-Sunday placement: YES
+
+negative validator cases:
+  PASS: break crossing (covers order 5) (expected reason containing 'which is a BREAK')
+  PASS: teacher unavailability (Ahmed on Sunday) (expected reason containing 'UNAVAILABLE')
+  PASS: invalid day index (expected reason containing 'invalid day index')
+  PASS: invalid starting order (does not exist) (expected reason containing 'does not exist')
+  PASS: invalid starting order (is a break) (expected reason containing 'not a teaching period')
+  PASS: excessive block length (above subject policy) (expected reason containing 'exceeds policy')
+  PASS: excessive block length (above hard cap) (expected reason containing 'exceeds hard cap')
+  PASS: non-positive block length (expected reason containing 'positive')
+  PASS: unknown class (expected reason containing 'unknown class')
+  PASS: unknown subject (expected reason containing 'unknown subject')
+  PASS: incorrect weekly period total (expected reason containing 'weekly periods mismatch')
+  PASS: class collision (same class, same slot) (expected reason containing 'class collision')
+  PASS: teacher collision (Sara in two classes, same slot) (expected reason containing 'teacher collision')
+
+Class 4/1 grid (orders 1-9, order 5 = BREAK '#'):
+           Sun        Mon        Tue        Wed        Thu   
+P1          -          -          -          -          -    
+P2          -          -          -       Mathx2        -    
+P3          -          -        Math      Mathx2      Math   
+P4       Arabic        -          -          -          -    
+P5          #          #          #          #          #    
+P6          -       Science    Mathx2        -          -    
+P7       Science    Arabic     Mathx2        -          -    
+P8          -          -      Sciencex2      -          -    
+P9          -          -      Sciencex2      -          -    
+
+Class 4/2 grid (orders 1-9, order 5 = BREAK '#'):
+           Sun        Mon        Tue        Wed        Thu   
+P1          -          -       Mathx2    Sciencex2   Science 
+P2          -          -       Mathx2    Sciencex2      -    
+P3          -          -       Science       -          -    
+P4          -          -          -          -        Math   
+P5          #          #          #          #          #    
+P6        Math      Arabic        -          -          -    
+P7          -          -          -       Arabic      Math   
+P8          -          -          -          -          -    
+P9        Math         -          -          -          -    
+RESULT experiment_1b=PASS
+
+======================================================================
+EXPERIMENT 2: determinism (same model, repeated runs)
+======================================================================
+num_search_workers=1, seed=1: 1 distinct solutions over 3 runs -> DETERMINISTIC (observed)
+num_search_workers=8, seed=1: 1 distinct solutions over 3 runs -> DETERMINISTIC (observed)
+num_search_workers=8, seed=42: 1 distinct solutions over 3 runs -> DETERMINISTIC (observed)
+RESULT experiment_2=PASS (pass = every run solved and validated; distinct counts above are honest observations, not a determinism guarantee)
+
+======================================================================
+EXPERIMENT 3: infeasibility explanation (assumptions)
+======================================================================
+status=INFEASIBLE
+sufficient assumption core (correctly mapped by literal value): ['lesson_0_required', 'lesson_1_required']
+re-solve with core assumptions only: status=INFEASIBLE (PASS)
+NOTE: the core above is SUFFICIENT (verified by re-solve); OR-Tools does not guarantee it is minimal.
+RESULT experiment_3=PASS
+
+======================================================================
+EXPERIMENT 4: fairness — lexicographic hierarchy (ADR-011)
+======================================================================
+Demonstrates an OPTIMIZATION PRINCIPLE (naive total minimization is indifferent to distribution; a lexicographic max-min hierarchy is not), NOT the complete AXIOM fairness policy.
+
+case: teachers={'A': 2, 'B': 2}, capacity=2
+scale=lcm(2, 2)=2, coefficients={'A': 1, 'B': 1}, capacity=2, total lessons=4
+  naive total-penalty optimum (exhibited): p(t)={'A': '2/2=1', 'B': '0/2=0'}, max=2, total=2
+  lexicographic L1 optimum:                M*=1
+  lexicographic L1+L2 (tie-break):         p(t)={'A': '1/2=1/2', 'B': '1/2=1/2'}, max=1, total=2
+    PASS: L1 optimum M* == brute-force min max-norm (1 == 1)
+    PASS: L2 total == brute-force lex total (2 == 2)
+    PASS: exhibited naive total == brute-force min total (2 == 2)
+    PASS: lexicographic max normalized penalty strictly below the unfair sum-optimum's
+    PASS: L2 preserves L1's optimum
+    PASS: fairness costs nothing in total penalty (lex total == naive total)
+
+case: teachers={'A': 2, 'B': 3}, capacity=2
+scale=lcm(2, 3)=6, coefficients={'A': 3, 'B': 2}, capacity=2, total lessons=5
+  naive total-penalty optimum (exhibited): p(t)={'A': '6/6=1', 'B': '2/6=1/3'}, max=6, total=3
+  lexicographic L1 optimum:                M*=4
+  lexicographic L1+L2 (tie-break):         p(t)={'A': '3/6=1/2', 'B': '4/6=2/3'}, max=4, total=3
+    PASS: L1 optimum M* == brute-force min max-norm (4 == 4)
+    PASS: L2 total == brute-force lex total (3 == 3)
+    PASS: exhibited naive total == brute-force min total (3 == 3)
+    PASS: lexicographic max normalized penalty strictly below the unfair sum-optimum's
+    PASS: L2 preserves L1's optimum
+    PASS: fairness costs nothing in total penalty (lex total == naive total)
+
+case: teachers={'A': 2, 'B': 4}, capacity=3
+scale=lcm(2, 4)=4, coefficients={'A': 2, 'B': 1}, capacity=3, total lessons=6
+  naive total-penalty optimum (exhibited): p(t)={'A': '4/4=1', 'B': '1/4=1/4'}, max=4, total=3
+  lexicographic L1 optimum:                M*=2
+  lexicographic L1+L2 (tie-break):         p(t)={'A': '2/4=1/2', 'B': '2/4=1/2'}, max=2, total=3
+    PASS: L1 optimum M* == brute-force min max-norm (2 == 2)
+    PASS: L2 total == brute-force lex total (3 == 3)
+    PASS: exhibited naive total == brute-force min total (3 == 3)
+    PASS: lexicographic max normalized penalty strictly below the unfair sum-optimum's
+    PASS: L2 preserves L1's optimum
+    PASS: fairness costs nothing in total penalty (lex total == naive total)
+
+case: teachers={'A': 2, 'B': 3, 'C': 4}, capacity=3
+scale=lcm(2, 3, 4)=12, coefficients={'A': 6, 'B': 4, 'C': 3}, capacity=3, total lessons=9
+  naive total-penalty optimum (exhibited): p(t)={'A': '12/12=1', 'B': '12/12=1', 'C': '3/12=1/4'}, max=12, total=6
+  lexicographic L1 optimum:                M*=9
+  lexicographic L1+L2 (tie-break):         p(t)={'A': '6/12=1/2', 'B': '8/12=2/3', 'C': '9/12=3/4'}, max=9, total=6
+    PASS: L1 optimum M* == brute-force min max-norm (9 == 9)
+    PASS: L2 total == brute-force lex total (6 == 6)
+    PASS: exhibited naive total == brute-force min total (6 == 6)
+    PASS: lexicographic max normalized penalty strictly below the unfair sum-optimum's
+    PASS: L2 preserves L1's optimum
+    PASS: fairness costs nothing in total penalty (lex total == naive total)
+
+RESULT experiment_4=PASS
+
+======================================================================
+REGRESSION SUMMARY (all required experiments)
+======================================================================
+  experiment_1   PASS
+  experiment_1b  PASS
+  experiment_2   PASS
+  experiment_3   PASS
+  experiment_4   PASS
+ALL REQUIRED EXPERIMENTS PASSED

@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  :root { --text: #111827; --text-sub: #6B7280; --border: #E5E7EB; --connector: #94A3B8; }
+  body { font-family: -apple-system, "Segoe UI", system-ui, sans-serif; background: #FFFFFF; color: var(--text); }
+  #root { width: fit-content; min-width: 880px; max-width: 1080px; margin: 0 auto; padding: 48px 44px; }
+  .flow-title { font-size: 24px; font-weight: 700; text-align: center; }
+  .flow-subtitle { font-size: 14px; color: var(--text-sub); text-align: center; margin-top: 8px; margin-bottom: 36px; }
+
+  .phase-group { background: #F8FAFC; border-radius: 12px; padding: 20px 24px; }
+  .phase-title { font-size: 16px; font-weight: 700; padding: 10px 16px; border-radius: 8px; margin-bottom: 14px; }
+  .phase-steps { display: flex; flex-direction: column; gap: 8px; padding-left: 12px; }
+  .phase-step { font-size: 14px; color: var(--text); padding: 9px 14px; background: #FFFFFF; border-radius: 6px; border: 1px solid var(--border); line-height: 1.5; }
+  .phase-step .step-num { display: inline-block; width: 22px; height: 22px; line-height: 22px; text-align: center; border-radius: 50%; font-size: 12px; font-weight: 600; margin-right: 8px; }
+  .phase-step .extra { color: var(--text-sub); font-size: 12.5px; }
+  .phase-step.gate { background: #FFF7ED; border: 1.5px solid #F59E0B; }
+  .phase-step.fail { background: #FEF2F2; border: 1.5px solid #EF4444; }
+  .phase-step.final { background: #F0FDF4; border: 1.5px solid #10B981; }
+
+  /* Scheme B: neutral gray base + blue accent progression, 5 phases */
+  .phase-1 .phase-title { background: #F8FAFC; color: #334155; border-left: 4px solid #94A3B8; }
+  .phase-1 .step-num { background: #F1F5F9; color: #475569; }
+  .phase-2 .phase-title { background: #F1F5F9; color: #334155; border-left: 4px solid #7B8FA3; }
+  .phase-2 .step-num { background: #E2E8F0; color: #475569; }
+  .phase-3 .phase-title { background: #E8EDF3; color: #2D4156; border-left: 4px solid #6B809A; }
+  .phase-3 .step-num { background: #DBEAFE; color: #2D4156; }
+  .phase-4 .phase-title { background: #E2E8F0; color: #283C52; border-left: 4px solid #5B7590; }
+  .phase-4 .step-num { background: #D0D9E4; color: #283C52; }
+  .phase-5 .phase-title { background: #DAE1EB; color: #23364D; border-left: 4px solid #4B6A87; }
+  .phase-5 .step-num { background: #C7D2E0; color: #23364D; }
+
+  .arrow { text-align: center; color: var(--connector); font-size: 24px; margin: 8px 0; }
+  .backflow { text-align: center; color: #B45309; font-size: 12.5px; margin: 2px 0 10px; }
+  .legend { display: flex; gap: 22px; justify-content: center; margin-top: 32px; padding: 14px 24px; background: #F9FAFB; border-radius: 8px; border: 1px solid #E5E7EB; }
+  .legend-item { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #4B5563; }
+  .lg { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid #94A3B8; background: #FFFFFF; }
+  .lg.gate { border-color: #F59E0B; background: #FFF7ED; }
+  .lg.fail { border-color: #EF4444; background: #FEF2F2; }
+  .lg.final { border-color: #10B981; background: #F0FDF4; }
+</style>
+</head>
+<body>
+<div id="root">
+  <div class="flow-title">AXIOM — Deterministic Scheduling Pipeline (CP-SAT solver service)</div>
+  <div class="flow-subtitle">The AI layer never constructs timetables; it feeds reviewed rules to a deterministic engine whose output must pass independent validation</div>
+
+  <div class="phase-group phase-1">
+    <div class="phase-title">PHASE 1 — Model assembly (from the governed dataset)</div>
+    <div class="phase-steps">
+      <div class="phase-step"><span class="step-num">1</span>Load assignments, period structure, rooms, active demand items, and administrative constraints for the target academic year</div>
+      <div class="phase-step"><span class="step-num">2</span>Pre-validate teacher qualifications and lesson counts <span class="extra">(errors fail fast, before solving)</span></div>
+      <div class="phase-step"><span class="step-num">3</span>Build the CP-SAT model: lesson placement variables, allowed (day, start-period, block) domains, hard and weighted soft constraints</div>
+    </div>
+  </div>
+  <div class="arrow">&#8595;</div>
+
+  <div class="phase-group phase-2">
+    <div class="phase-title">PHASE 2 — Deterministic solve (OR-Tools CP-SAT)</div>
+    <div class="phase-steps">
+      <div class="phase-step"><span class="step-num">4</span>Solve with recorded parameters <span class="extra">(engine version, worker count, fixed seed, time limit &#8592; stored in SolverRun.paramsJson for reproducibility)</span></div>
+      <div class="phase-step"><span class="step-num">5</span>Locked lessons are pinned variables; current timetable supplied as solution hints for partial regeneration</div>
+      <div class="phase-step"><span class="step-num">6</span>Objectives: satisfy all hard constraints, minimize weighted soft penalties, bound the worst per-teacher normalized penalty <span class="extra">(fairness term)</span></div>
+    </div>
+  </div>
+  <div class="arrow">&#8595;</div>
+
+  <div class="phase-group phase-3">
+    <div class="phase-title">PHASE 3 — Independent validation (never trust the solver alone)</div>
+    <div class="phase-steps">
+      <div class="phase-step"><span class="step-num">7</span>A separate validator re-checks every hard constraint directly on the returned placements <span class="extra">(class, teacher, room collisions; counts; unavailability; blocks vs breaks; mandatory rooms)</span></div>
+      <div class="phase-step fail"><span class="step-num">8</span>Infeasible input? The assumption core names the sufficient culprit rules <span class="extra">(verified mechanism: sufficient_assumptions_for_infeasibility)</span> &#8592; returned as the explanation, not a silent failure</div>
+      <div class="phase-step gate"><span class="step-num">9</span>Only a solution that passes validation may advance to DRAFT+VALIDATED status</div>
+    </div>
+  </div>
+  <div class="arrow">&#8595;</div>
+
+  <div class="phase-group phase-4">
+    <div class="phase-title">PHASE 4 — Versioning and quality report</div>
+    <div class="phase-steps">
+      <div class="phase-step"><span class="step-num">10</span>Store as a new DRAFT version with content checksum, parent version, and generation provenance</div>
+      <div class="phase-step"><span class="step-num">11</span>Report objective value, soft-penalty breakdown, fairness metrics, unsatisfied preferences, and room utilization &#8212; each with a human-readable explanation</div>
+    </div>
+  </div>
+  <div class="arrow">&#8595;</div>
+
+  <div class="phase-group phase-5">
+    <div class="phase-title">PHASE 5 — Administrative review and publishing</div>
+    <div class="phase-steps">
+      <div class="phase-step"><span class="step-num">12</span>Admin reviews the draft in the manual editor (move / swap / lock lessons with live validation and undo&#8211;redo)</div>
+      <div class="phase-step final"><span class="step-num">13</span>Explicit publish operation per class, grade, or the whole school <span class="extra">(a draft never replaces a published timetable automatically)</span></div>
+      <div class="phase-step final"><span class="step-num">14</span>Teachers notified, QR public pages refreshed, every action audited and restorable to previous published versions</div>
+    </div>
+  </div>
+
+  <div class="backflow">partial regeneration &#8594; re-enters at Phase 1 with locks + hints, scoped to a class, a grade, or affected teachers</div>
+
+  <div class="legend">
+    <div class="legend-item"><div class="lg"></div>standard step</div>
+    <div class="legend-item"><div class="lg gate"></div>validation gate</div>
+    <div class="legend-item"><div class="lg fail"></div>infeasibility explanation path</div>
+    <div class="legend-item"><div class="lg final"></div>publishing step</div>
+  </div>
+</div>
+</body>
+</html>

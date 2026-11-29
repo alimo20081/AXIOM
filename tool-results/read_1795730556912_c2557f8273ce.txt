@@ -1,0 +1,610 @@
+     1→"""AXIOM — INDEPENDENT timetable validator (Phase E3).
+     2→
+     3→Contract (non-negotiable):
+     4→  * imports NO ortools and shares NO code with the model builder;
+     5→  * receives ONLY the dataset + placements — never the CP-SAT model, never
+     6→    the solver's own success status;
+     7→  * re-checks EVERY hard rule from scratch: assignments, lessons, occupied
+     8→    periods, class/teacher/room collisions, exact weekly totals, block
+     9→    legality vs the period structure (breaks, contiguity, caps),
+    10→    qualifications flag, unavailability (record + approved demands +
+    11→    FORBIDDEN_SLOT), room eligibility/availability/double-booking, hard
+    12→    administrative constraints, approved-exception scope (already resolved
+    13→    into appliesTo* sets by the dataset builder — the validator re-checks
+    14→    the resulting obligations), and lock/regeneration-scope invariants.
+    15→
+    16→A timetable can only be marked VALIDATED when this validator passes (and the
+    17→TypeScript-side validator passes at persist time). Soft-constraint violations
+    18→are reported as WARNINGS (informational), never errors.
+    19→"""
+    20→
+    21→from __future__ import annotations
+    22→
+    23→from .contract import Dataset, Placement
+    24→
+    25→
+    26→class Violation:
+    27→    def __init__(self, code: str, message: str, entity_ids: list[str] | None = None):
+    28→        self.code = code
+    29→        self.message = message
+    30→        self.entity_ids = entity_ids or []
+    31→
+    32→    def to_json(self) -> dict:
+    33→        return {"code": self.code, "message": self.message, "entityIds": self.entity_ids}
+    34→
+    35→
+    36→class ValidationReport:
+    37→    def __init__(self) -> None:
+    38→        self.errors: list[Violation] = []
+    39→        self.warnings: list[Violation] = []
+    40→
+    41→    @property
+    42→    def passed(self) -> bool:
+    43→        return not self.errors
+    44→
+    45→    def to_json(self) -> dict:
+    46→        return {
+    47→            "passed": self.passed,
+    48→            "errors": [v.to_json() for v in self.errors],
+    49→            "warnings": [v.to_json() for v in self.warnings],
+    50→        }
+    51→
+    52→
+    53→def _covered(period_index: int, length: int) -> range:
+    54→    return range(period_index, period_index + length)
+    55→
+    56→
+    57→def validate(ds: Dataset, placements: list[Placement]) -> ValidationReport:
+    58→    rep = ValidationReport()
+    59→
+    60→    teaching_orders = {p.orderIndex for p in ds.periods if p.kind == "TEACHING"}
+    61→    school_days = set(ds.schoolDays)
+    62→
+    63→    # ── per-placement legality ─────────────────────────────────────────────
+    64→    for i, pl in enumerate(placements):
+    65→        a = ds.assignment_by_id.get(pl.assignmentId)
+    66→        if a is None:
+    67→            rep.errors.append(Violation(
+    68→                "UNKNOWN_ASSIGNMENT",
+    69→                f"placement[{i}] references unknown assignment {pl.assignmentId}",
+    70→                [pl.assignmentId],
+    71→            ))
+    72→            continue
+    73→        if pl.dayIndex not in school_days:
+    74→            rep.errors.append(Violation(
+    75→                "INVALID_DAY",
+    76→                f"placement[{i}] ({a.id}) on day {pl.dayIndex} which is not a school day",
+    77→                [a.id],
+    78→            ))
+    79→            continue
+    80→        if pl.length < 1 or pl.length > a.maxBlockLength:
+    81→            rep.errors.append(Violation(
+    82→                "BLOCK_LENGTH_POLICY",
+    83→                f"assignment {a.id}: session length {pl.length} outside policy 1..{a.maxBlockLength}",
+    84→                [a.id],
+    85→            ))
+    86→            continue
+    87→        for o in _covered(pl.periodIndex, pl.length):
+    88→            if o not in teaching_orders:
+    89→                rep.errors.append(Violation(
+    90→                    "BLOCK_COVERS_NON_TEACHING",
+    91→                    f"assignment {a.id}: block covers order index {o} which is not a "
+    92→                    f"teaching period (break, gap, or truncated day)",
+    93→                    [a.id],
+    94→                ))
+    95→                break
+    96→        else:
+    97→            # contiguity: covered order indexes exist and are +1 steps
+    98→            orders = list(_covered(pl.periodIndex, pl.length))
+    99→            for prev, cur in zip(orders, orders[1:]):
+   100→                if cur != prev + 1:
+   101→                    rep.errors.append(Violation(
+   102→                        "BLOCK_NOT_CONSECUTIVE",
+   103→                        f"assignment {a.id}: covered periods are not consecutive "
+   104→                        f"order indexes (gap or break inside the block)",
+   105→                        [a.id],
+   106→                    ))
+   107→                    break
+   108→        # room mode
+   109→        if a.roomMode == "REQUIRED":
+   110→            if pl.roomId is None or pl.roomId not in a.roomCandidates:
+   111→                rep.errors.append(Violation(
+   112→                    "ROOM_REQUIRED",
+   113→                    f"assignment {a.id}: session at day {pl.dayIndex} start {pl.periodIndex} "
+   114→                    f"must occupy one of the required rooms {a.roomCandidates}, got {pl.roomId}",
+   115→                    [a.id],
+   116→                ))
+   117→        elif a.roomMode == "PREFERRED":
+   118→            if pl.roomId is not None and pl.roomId not in a.roomCandidates:
+   119→                rep.errors.append(Violation(
+   120→                    "ROOM_NOT_ELIGIBLE",
+   121→                    f"assignment {a.id}: session room {pl.roomId} not among candidates "
+   122→                    f"{a.roomCandidates}",
+   123→                    [a.id],
+   124→                ))
+   125→        else:  # NONE
+   126→            if pl.roomId is not None:
+   127→                rep.errors.append(Violation(
+   128→                    "ROOM_UNEXPECTED",
+   129→                    f"assignment {a.id}: has no room policy but a session carries room {pl.roomId}",
+   130→                    [a.id],
+   131→                ))
+   132→
+   133→    placements = [p for p in placements if p.assignmentId in ds.assignment_by_id]
+   134→
+   135→    # ── exact weekly totals per assignment ─────────────────────────────────
+   136→    for a in ds.assignments:
+   137→        own = [p for p in placements if p.assignmentId == a.id]
+   138→        consumed = sum(p.length for p in own)
+   139→        if consumed != a.weeklyPeriods:
+   140→            rep.errors.append(Violation(
+   141→                "WEEKLY_TOTAL",
+   142→                f"assignment {a.id}: weekly required periods {a.weeklyPeriods}, "
+   143→                f"placed {consumed} over {len(own)} session(s)",
+   144→                [a.id],
+   145→            ))
+   146→
+   147→    # ── internal self-overlap of one assignment ────────────────────────────
+   148→    by_assignment: dict[str, list[Placement]] = {}
+   149→    for p in placements:
+   150→        by_assignment.setdefault(p.assignmentId, []).append(p)
+   151→    for aid, own in by_assignment.items():
+   152→        for i in range(len(own)):
+   153→            for j in range(i + 1, len(own)):
+   154→                x, y = own[i], own[j]
+   155→                if x.dayIndex == y.dayIndex and set(_covered(x.periodIndex, x.length)) & set(_covered(y.periodIndex, y.length)):
+   156→                    rep.errors.append(Violation(
+   157→                        "ASSIGNMENT_SELF_OVERLAP",
+   158→                        f"assignment {aid}: two sessions overlap at day {x.dayIndex}",
+   159→                        [aid],
+   160→                    ))
+   161→
+   162→    # ── collisions per class / teacher / room ──────────────────────────────
+   163→    def _collision_check(key_fn, label: str) -> None:
+   164→        seen: dict[tuple, tuple[Placement, Placement]] = {}
+   165→        for p in placements:
+   166→            for o in _covered(p.periodIndex, p.length):
+   167→                key = (key_fn(p), p.dayIndex, o)
+   168→                if key in seen:
+   169→                    a1, a2 = seen[key], p
+   170→                    rep.errors.append(Violation(
+   171→                        f"{label.upper()}_COLLISION",
+   172→                        f"{label} collision at day {p.dayIndex} period {o} "
+   173→                        f"(assignments {a1.assignmentId} and {a2.assignmentId})",
+   174→                        [key_fn(p)] if key_fn(p) else [],
+   175→                    ))
+   176→                else:
+   177→                    seen[key] = p
+   178→
+   179→    _collision_check(lambda p: ds.assignment_by_id[p.assignmentId].classId, "class")
+   180→    _collision_check(lambda p: ds.assignment_by_id[p.assignmentId].teacherId, "teacher")
+   181→
+   182→    def _room_key(p: Placement):
+   183→        return p.roomId
+   184→
+   185→    room_placements = [p for p in placements if p.roomId is not None]
+   186→    seen_room: dict[tuple, tuple[Placement, Placement]] = {}
+   187→    for p in room_placements:
+   188→        for o in _covered(p.periodIndex, p.length):
+   189→            key = (_room_key(p), p.dayIndex, o)
+   190→            if key in seen_room:
+   191→                a1, a2 = seen_room[key], p
+   192→                rep.errors.append(Violation(
+   193→                    "ROOM_COLLISION",
+   194→                    f"room collision: {p.roomId} at day {p.dayIndex} period {o} "
+   195→                    f"(assignments {a1.assignmentId} and {a2.assignmentId})",
+   196→                    [p.roomId],
+   197→                ))
+   198→            else:
+   199→                seen_room[key] = p
+   200→
+   201→    # ── teacher unavailability (record) ───────────────────────────────────
+   202→    for t in ds.teachers:
+   203→        unavailable: set[tuple[int, int]] = set()
+   204→        for d in t.unavailableDays:
+   205→            if d in school_days:
+   206→                for o in teaching_orders:
+   207→                    unavailable.add((d, o))
+   208→        for entry in t.unavailablePeriods:
+   209→            if entry["day"] in school_days:
+   210→                for o in entry["periods"]:
+   211→                    if o in teaching_orders:
+   212→                        unavailable.add((entry["day"], o))
+   213→        for p in placements:
+   214→            a = ds.assignment_by_id.get(p.assignmentId)
+   215→            if a is None or a.teacherId != t.id:
+   216→                continue
+   217→            for o in _covered(p.periodIndex, p.length):
+   218→                if (p.dayIndex, o) in unavailable:
+   219→                    rep.errors.append(Violation(
+   220→                        "TEACHER_UNAVAILABLE",
+   221→                        f"teacher {t.nameEn} is unavailable at day {p.dayIndex} period {o} "
+   222→                        f"but has a session there (assignment {a.id})",
+   223→                        [t.id, a.id],
+   224→                    ))
+   225→
+   226→    # ── hard approved-demand unavailability ────────────────────────────────
+   227→    for h in ds.hardUnavailability:
+   228→        blocked: set[tuple[int, int]] = set()
+   229→        if h.days:
+   230→            for d in h.days:
+   231→                if d in school_days:
+   232→                    for o in teaching_orders:
+   233→                        blocked.add((d, o))
+   234→        if h.day is not None and h.periods:
+   235→            if h.day in school_days:
+   236→                for o in h.periods:
+   237→                    if o in teaching_orders:
+   238→                        blocked.add((h.day, o))
+   239→        for p in placements:
+   240→            a = ds.assignment_by_id.get(p.assignmentId)
+   241→            if a is None or a.teacherId != h.teacherId:
+   242→                continue
+   243→            for o in _covered(p.periodIndex, p.length):
+   244→                if (p.dayIndex, o) in blocked:
+   245→                    rep.errors.append(Violation(
+   246→                        "DEMAND_UNAVAILABILITY",
+   247→                        f"teacher {ds.teacher_by_id[h.teacherId].nameEn} is unavailable "
+   248→                        f"(approved demand) at day {p.dayIndex} period {o} but has a "
+   249→                        f"session there (assignment {a.id})",
+   250→                        [h.teacherId, a.id],
+   251→                    ))
+   252→
+   253→    # ── room availability ──────────────────────────────────────────────────
+   254→    for r in ds.rooms:
+   255→        blocked: set[tuple[int, int]] = set()
+   256→        for entry in r.unavailablePeriods:
+   257→            if entry["day"] in school_days:
+   258→                for o in entry["periods"]:
+   259→                    if o in teaching_orders:
+   260→                        blocked.add((entry["day"], o))
+   261→        for p in room_placements:
+   262→            if p.roomId != r.id:
+   263→                continue
+   264→            for o in _covered(p.periodIndex, p.length):
+   265→                if (p.dayIndex, o) in blocked:
+   266→                    rep.errors.append(Violation(
+   267→                        "ROOM_UNAVAILABLE",
+   268→                        f"room {r.code} is unavailable at day {p.dayIndex} period {o} "
+   269→                        f"but hosts a session (assignment {p.assignmentId})",
+   270→                        [r.id, p.assignmentId],
+   271→                    ))
+   272→
+   273→    # ── hard administrative constraints ───────────────────────────────────
+   274→    _validate_admin_constraints(ds, placements, rep, teaching_orders, school_days)
+   275→
+   276→    # ── lock invariants (locked + out-of-scope lessons reappear verbatim) ──
+   277→    placement_keys = {
+   278→        (p.assignmentId, p.dayIndex, p.periodIndex, p.length, p.roomId) for p in placements
+   279→    }
+   280→    for l in ds.locks:
+   281→        key = (l.assignmentId, l.dayIndex, l.periodIndex, l.length, l.roomId)
+   282→        if key not in placement_keys:
+   283→            rep.errors.append(Violation(
+   284→                "LOCK_VIOLATED",
+   285→                f"locked/fixed lesson (assignment {l.assignmentId}, day {l.dayIndex}, "
+   286→                f"start {l.periodIndex}, length {l.length}) missing or moved",
+   287→                [l.assignmentId],
+   288→            ))
+   289→
+   290→    # ── partial-regeneration scope invariant ───────────────────────────────
+   291→    # out-of-scope classes' lessons must be EXACTLY the locks of their
+   292→    # assignments (nothing new appeared, nothing silently moved)
+   293→    in_scope_classes: set[str] | None = None
+   294→    if ds.regenScope.kind == "CLASSES":
+   295→        in_scope_classes = set(ds.regenScope.ids)
+   296→    elif ds.regenScope.kind == "GRADES":
+   297→        in_scope_classes = {c.id for c in ds.classes if c.gradeId in set(ds.regenScope.ids)}
+   298→    if in_scope_classes is not None:
+   299→        lock_keys_by_assignment: dict[str, set[tuple]] = {}
+   300→        for l in ds.locks:
+   301→            lock_keys_by_assignment.setdefault(l.assignmentId, set()).add(
+   302→                (l.dayIndex, l.periodIndex, l.length, l.roomId)
+   303→            )
+   304→        for p in placements:
+   305→            a = ds.assignment_by_id.get(p.assignmentId)
+   306→            if a is None:
+   307→                continue
+   308→            if a.classId not in in_scope_classes:
+   309→                if (p.dayIndex, p.periodIndex, p.length, p.roomId) not in lock_keys_by_assignment.get(a.id, set()):
+   310→                    rep.errors.append(Violation(
+   311→                        "REGEN_SCOPE_VIOLATED",
+   312→                        f"partial regeneration moved an out-of-scope lesson "
+   313→                        f"(assignment {a.id}, day {p.dayIndex}, start {p.periodIndex})",
+   314→                        [a.id],
+   315→                    ))
+   316→
+   317→    return rep
+   318→
+   319→
+   320→def _load_by_teacher(ds: Dataset, placements: list[Placement]) -> dict[str, dict[int, int]]:
+   321→    out: dict[str, dict[int, int]] = {}
+   322→    for p in placements:
+   323→        a = ds.assignment_by_id.get(p.assignmentId)
+   324→        if a is None:
+   325→            continue
+   326→        per = out.setdefault(a.teacherId, {})
+   327→        per[p.dayIndex] = per.get(p.dayIndex, 0) + p.length
+   328→    return out
+   329→
+   330→
+   331→def _load_by_class(ds: Dataset, placements: list[Placement]) -> dict[str, dict[int, int]]:
+   332→    out: dict[str, dict[int, int]] = {}
+   333→    for p in placements:
+   334→        a = ds.assignment_by_id.get(p.assignmentId)
+   335→        if a is None:
+   336→            continue
+   337→        per = out.setdefault(a.classId, {})
+   338→        per[p.dayIndex] = per.get(p.dayIndex, 0) + p.length
+   339→    return out
+   340→
+   341→
+   342→def _subject_periods_by_class_day(
+   343→    ds: Dataset, placements: list[Placement]
+   344→) -> dict[tuple[str, str, int], int]:
+   345→    out: dict[tuple[str, str, int], int] = {}
+   346→    for p in placements:
+   347→        a = ds.assignment_by_id.get(p.assignmentId)
+   348→        if a is None:
+   349→            continue
+   350→        key = (a.classId, a.subjectId, p.dayIndex)
+   351→        out[key] = out.get(key, 0) + p.length
+   352→    return out
+   353→
+   354→
+   355→def _teacher_busy(
+   356→    ds: Dataset, placements: list[Placement], teacher_id: str
+   357→) -> dict[int, set[int]]:
+   358→    busy: dict[int, set[int]] = {}
+   359→    for p in placements:
+   360→        a = ds.assignment_by_id.get(p.assignmentId)
+   361→        if a is None or a.teacherId != teacher_id:
+   362→            continue
+   363→        for o in _covered(p.periodIndex, p.length):
+   364→            busy.setdefault(p.dayIndex, set()).add(o)
+   365→    return busy
+   366→
+   367→
+   368→def _validate_admin_constraints(
+   369→    ds: Dataset,
+   370→    placements: list[Placement],
+   371→    rep: ValidationReport,
+   372→    teaching_orders: set[int],
+   373→    school_days: set[int],
+   374→) -> None:
+   375→    teacher_load = _load_by_teacher(ds, placements)
+   376→    class_load = _load_by_class(ds, placements)
+   377→    subject_day = _subject_periods_by_class_day(ds, placements)
+   378→
+   379→    for c in ds.constraints:
+   380→        if c.type == "OTHER":
+   381→            continue
+   382→        if c.type == "MAX_WEEKLY_LOAD":
+   383→            for tid in c.appliesToTeachers:
+   384→                load = sum(teacher_load.get(tid, {}).values())
+   385→                limit = c.params.get("maxLessons")
+   386→                if isinstance(limit, int):
+   387→                    if c.isHard and load > limit:
+   388→                        rep.errors.append(Violation(
+   389→                            "MAX_WEEKLY_LOAD",
+   390→                            f"teacher {ds.teacher_by_id[tid].nameEn} teaches {load} "
+   391→                            f"weekly periods, hard cap {limit} "
+   392→                            f"(constraint '{c.nameAr}')",
+   393→                            [tid, c.id],
+   394→                        ))
+   395→                    elif not c.isHard and load > limit:
+   396→                        rep.warnings.append(Violation(
+   397→                            "MAX_WEEKLY_LOAD_SOFT",
+   398→                            f"teacher {ds.teacher_by_id[tid].nameEn} teaches {load} "
+   399→                            f"weekly periods over the soft cap {limit} "
+   400→                            f"(constraint '{c.nameAr}')",
+   401→                            [tid, c.id],
+   402→                        ))
+   403→        elif c.type == "MAX_DAILY_LESSONS":
+   404→            limit = c.params.get("maxLessons")
+   405→            if not isinstance(limit, int):
+   406→                continue
+   407→            for tid in c.appliesToTeachers:
+   408→                for d in school_days:
+   409→                    load = teacher_load.get(tid, {}).get(d, 0)
+   410→                    if c.isHard and load > limit:
+   411→                        rep.errors.append(Violation(
+   412→                            "MAX_DAILY_LESSONS",
+   413→                            f"teacher {ds.teacher_by_id[tid].nameEn} teaches {load} "
+   414→                            f"periods on day {d}, hard cap {limit} "
+   415→                            f"(constraint '{c.nameAr}')",
+   416→                            [tid, c.id],
+   417→                        ))
+   418→                    elif not c.isHard and load > limit:
+   419→                        rep.warnings.append(Violation(
+   420→                            "MAX_DAILY_LESSONS_SOFT",
+   421→                            f"teacher {ds.teacher_by_id[tid].nameEn} teaches {load} "
+   422→                            f"periods on day {d} over the soft cap {limit} "
+   423→                            f"(constraint '{c.nameAr}')",
+   424→                            [tid, c.id],
+   425→                        ))
+   426→            for cid in c.appliesToClasses:
+   427→                for d in school_days:
+   428→                    load = class_load.get(cid, {}).get(d, 0)
+   429→                    if c.isHard and load > limit:
+   430→                        rep.errors.append(Violation(
+   431→                            "MAX_DAILY_LESSONS",
+   432→                            f"class {ds.class_by_id[cid].code} has {load} periods on "
+   433→                            f"day {d}, hard cap {limit} (constraint '{c.nameAr}')",
+   434→                            [cid, c.id],
+   435→                        ))
+   436→                    elif not c.isHard and load > limit:
+   437→                        rep.warnings.append(Violation(
+   438→                            "MAX_DAILY_LESSONS_SOFT",
+   439→                            f"class {ds.class_by_id[cid].code} has {load} periods on "
+   440→                            f"day {d} over the soft cap {limit} (constraint '{c.nameAr}')",
+   441→                            [cid, c.id],
+   442→                        ))
+   443→        elif c.type == "MIN_DAILY_LESSONS":
+   444→            mn = c.params.get("minLessons")
+   445→            if not isinstance(mn, int):
+   446→                continue
+   447→            for cid in c.appliesToClasses:
+   448→                for d in school_days:
+   449→                    load = class_load.get(cid, {}).get(d, 0)
+   450→                    if c.isHard and load < mn:
+   451→                        rep.errors.append(Violation(
+   452→                            "MIN_DAILY_LESSONS",
+   453→                            f"class {ds.class_by_id[cid].code} has {load} periods on "
+   454→                            f"day {d}, minimum {mn} (constraint '{c.nameAr}')",
+   455→                            [cid, c.id],
+   456→                        ))
+   457→                    elif not c.isHard and load < mn:
+   458→                        rep.warnings.append(Violation(
+   459→                            "MIN_DAILY_LESSONS_SOFT",
+   460→                            f"class {ds.class_by_id[cid].code} has {load} periods on "
+   461→                            f"day {d} below the soft minimum {mn} "
+   462→                            f"(constraint '{c.nameAr}')",
+   463→                            [cid, c.id],
+   464→                        ))
+   465→            for tid in c.appliesToTeachers:
+   466→                for d in school_days:
+   467→                    load = teacher_load.get(tid, {}).get(d, 0)
+   468→                    if c.isHard and load < mn:
+   469→                        rep.errors.append(Violation(
+   470→                            "MIN_DAILY_LESSONS",
+   471→                            f"teacher {ds.teacher_by_id[tid].nameEn} teaches {load} "
+   472→                            f"periods on day {d}, minimum {mn} "
+   473→                            f"(constraint '{c.nameAr}')",
+   474→                            [tid, c.id],
+   475→                        ))
+   476→                    elif not c.isHard and load < mn:
+   477→                        rep.warnings.append(Violation(
+   478→                            "MIN_DAILY_LESSONS_SOFT",
+   479→                            f"teacher {ds.teacher_by_id[tid].nameEn} teaches {load} "
+   480→                            f"periods on day {d} below the soft minimum {mn} "
+   481→                            f"(constraint '{c.nameAr}')",
+   482→                            [tid, c.id],
+   483→                        ))
+   484→        elif c.type == "MAX_CONSECUTIVE_PERIODS":
+   485→            limit = c.params.get("maxPeriods")
+   486→            if not isinstance(limit, int):
+   487→                continue
+   488→            for tid in c.appliesToTeachers:
+   489→                busy = _teacher_busy(ds, placements, tid)
+   490→                for d, orders in busy.items():
+   491→                    ordered = sorted(orders)
+   492→                    run = 1
+   493→                    for prev, cur in zip(ordered, ordered[1:]):
+   494→                        if cur == prev + 1:
+   495→                            run += 1
+   496→                        else:
+   497→                            run = 1
+   498→                        if run > limit:
+   499→                            if c.isHard:
+   500→                                rep.errors.append(Violation(
+   501→                                    "MAX_CONSECUTIVE_PERIODS",
+   502→                                    f"teacher {ds.teacher_by_id[tid].nameEn} teaches "
+   503→                                    f"more than {limit} consecutive periods ending at "
+   504→                                    f"period {cur} on day {d} (constraint '{c.nameAr}')",
+   505→                                    [tid, c.id],
+   506→                                ))
+   507→                            else:
+   508→                                rep.warnings.append(Violation(
+   509→                                    "MAX_CONSECUTIVE_PERIODS_SOFT",
+   510→                                    f"teacher {ds.teacher_by_id[tid].nameEn} teaches "
+   511→                                    f"more than {limit} consecutive periods ending at "
+   512→                                    f"period {cur} on day {d} (soft constraint "
+   513→                                    f"'{c.nameAr}')",
+   514→                                    [tid, c.id],
+   515→                                ))
+   516→        elif c.type == "FORBIDDEN_SLOT":
+   517→            periods = [p for p in c.params.get("periods", []) if isinstance(p, int)]
+   518→            days = [d for d in c.params.get("days", []) if isinstance(d, int)] or sorted(school_days)
+   519→            for p in placements:
+   520→                a = ds.assignment_by_id.get(p.assignmentId)
+   521→                if a is None:
+   522→                    continue
+   523→                affected = (
+   524→                    (not c.appliesToClasses and not c.appliesToTeachers
+   525→                     and not c.appliesToSubjects and not c.appliesToRooms)
+   526→                    or a.classId in c.appliesToClasses
+   527→                    or a.teacherId in c.appliesToTeachers
+   528→                    or a.subjectId in c.appliesToSubjects
+   529→                    or (p.roomId is not None and p.roomId in c.appliesToRooms)
+   530→                )
+   531→                if not affected:
+   532→                    continue
+   533→                if p.dayIndex in days and any(o in periods for o in _covered(p.periodIndex, p.length)):
+   534→                    if c.isHard:
+   535→                        rep.errors.append(Violation(
+   536→                            "FORBIDDEN_SLOT",
+   537→                            f"session of assignment {a.id} at day {p.dayIndex} start "
+   538→                            f"{p.periodIndex} uses a forbidden slot "
+   539→                            f"(constraint '{c.nameAr}')",
+   540→                            [a.id, c.id],
+   541→                        ))
+   542→                    else:
+   543→                        rep.warnings.append(Violation(
+   544→                            "FORBIDDEN_SLOT_SOFT",
+   545→                            f"session of assignment {a.id} at day {p.dayIndex} start "
+   546→                            f"{p.periodIndex} uses a discouraged slot "
+   547→                            f"(soft constraint '{c.nameAr}')",
+   548→                            [a.id, c.id],
+   549→                        ))
+   550→        elif c.type == "SUBJECT_DISTRIBUTION":
+   551→            limit = c.params.get("maxPerDay")
+   552→            if not isinstance(limit, int):
+   553→                continue
+   554→            for (cid, sid, d), periods in subject_day.items():
+   555→                affected_class = (
+   556→                    not c.appliesToClasses and not c.appliesToSubjects
+   557→                ) or cid in c.appliesToClasses or sid in c.appliesToSubjects
+   558→                if not affected_class:
+   559→                    continue
+   560→                if periods > limit:
+   561→                    if c.isHard:
+   562→                        rep.errors.append(Violation(
+   563→                            "SUBJECT_DISTRIBUTION",
+   564→                            f"class {ds.class_by_id[cid].code} subject "
+   565→                            f"{ds.subject_by_id[sid].code} has {periods} periods on "
+   566→                            f"day {d}, hard cap {limit} (constraint '{c.nameAr}')",
+   567→                            [cid, sid, c.id],
+   568→                        ))
+   569→                    else:
+   570→                        rep.warnings.append(Violation(
+   571→                            "SUBJECT_DISTRIBUTION_SOFT",
+   572→                            f"class {ds.class_by_id[cid].code} subject "
+   573→                            f"{ds.subject_by_id[sid].code} has {periods} periods on "
+   574→                            f"day {d} over the soft cap {limit} "
+   575→                            f"(constraint '{c.nameAr}')",
+   576→                            [cid, sid, c.id],
+   577→                        ))
+   578→        elif c.type == "MANDATORY_ROOM":
+   579→            allowed = c.params.get("roomIds", [])
+   580→            for p in placements:
+   581→                a = ds.assignment_by_id.get(p.assignmentId)
+   582→                if a is None:
+   583→                    continue
+   584→                affected = (
+   585→                    (not c.appliesToClasses and not c.appliesToTeachers
+   586→                     and not c.appliesToSubjects)
+   587→                    or a.classId in c.appliesToClasses
+   588→                    or a.teacherId in c.appliesToTeachers
+   589→                    or a.subjectId in c.appliesToSubjects
+   590→                )
+   591→                if not affected:
+   592→                    continue
+   593→                if p.roomId is None or p.roomId not in allowed:
+   594→                    if c.isHard:
+   595→                        rep.errors.append(Violation(
+   596→                            "MANDATORY_ROOM",
+   597→                            f"session of assignment {a.id} at day {p.dayIndex} start "
+   598→                            f"{p.periodIndex} is not in a mandated room "
+   599→                            f"(constraint '{c.nameAr}')",
+   600→                            [a.id, c.id],
+   601→                        ))
+   602→                    else:
+   603→                        rep.warnings.append(Violation(
+   604→                            "MANDATORY_ROOM_SOFT",
+   605→                            f"session of assignment {a.id} at day {p.dayIndex} start "
+   606→                            f"{p.periodIndex} is outside the recommended rooms "
+   607→                            f"(soft constraint '{c.nameAr}')",
+   608→                            [a.id, c.id],
+   609→                        ))
+   610→
