@@ -22,6 +22,7 @@ jobs:
     env:
       DATABASE_URL: file:../db/ci.db
       NEXT_TELEMETRY_DISABLED: "1"
+      AXIOM_PYTHON: .venv/bin/python
 
     steps:
       - name: Check out source
@@ -44,8 +45,15 @@ jobs:
 
       - name: Install Python dependencies
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -r requirements.txt
+
+      # The PDF regression test extracts generated text from the real PDF.
+      - name: Install PDF inspection utility
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes poppler-utils
 
       - name: Prepare isolated CI configuration
         run: |
@@ -83,7 +91,7 @@ jobs:
         run: bun run test
 
       - name: Run solver tests
-        run: python -m unittest discover -s solver/tests -v
+        run: .venv/bin/python -m unittest discover -s solver/tests -v
 
       - name: Build production application
         run: bun run build
