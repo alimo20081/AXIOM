@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { t, type Locale } from "@/lib/i18n/dictionaries";
-import { demoAccountsFor } from "@/lib/demo-accounts";
+import { DEMO_PASSWORD, demoAccountsFor } from "@/lib/demo-accounts";
 import { APP_RELEASE_LABEL } from "@/lib/version";
 
 // Gated by src/lib/demo-accounts.ts (review correction SEC1): empty list in
@@ -150,7 +150,7 @@ export function LoginScreen({ locale }: { locale: Locale }) {
                     key={a.username}
                     type="button"
                     className="block w-full text-start hover:text-foreground transition-colors"
-                    onClick={() => setUsername(a.username)}
+                    onClick={() => { setUsername(a.username); setPassword(DEMO_PASSWORD); }}
                   >
                     <span dir="ltr" className="inline-block">{a.username}</span>
                     {" — "}
@@ -158,6 +158,7 @@ export function LoginScreen({ locale }: { locale: Locale }) {
                   </button>
                 ))}
                 <p className="pt-1 opacity-70">{tr("login.demoNote")}</p>
+                <p className="pt-1"><span className="font-medium">{locale === "ar" ? "كلمة مرور العرض:" : "Demo password:"}</span> <code dir="ltr">{DEMO_PASSWORD}</code></p>
               </div>
             ) : null}
 

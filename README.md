@@ -91,7 +91,9 @@ The web application starts on [http://localhost:3000](http://localhost:3000). Th
 bun run db:seed
 ```
 
-Seeding is intended for development/demo environments. Review the seed script and its environment settings before using it; never seed demo accounts into a production database.
+The disposable showcase dataset includes four demo accounts: `sysadmin`, `principal`, `ahmed.t`, and `sara.t`. They share the public demo password `AxiomDemo2026!`; selecting an account on the demo login screen fills it automatically. Operators can override individual seed passwords with `AXIOM_SEED_PASSWORD_<USERNAME>`.
+
+**Demo credentials are public and grant access to sample data only. Never use them with real school records or a production database containing personal information.** Production seeding and display remain disabled unless explicitly enabled with `AXIOM_DEMO_SEED=1` and `AXIOM_DEMO_ACCOUNTS=1` respectively.
 
 ## Quality checks
 
