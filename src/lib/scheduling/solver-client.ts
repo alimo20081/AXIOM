@@ -336,13 +336,13 @@ function solveViaSubprocess(
         return;
       }
       if (!out.trim()) {
-        reject(new SolverUnavailableError(`solver subprocess produced no output (exit ${code}); stderr: ${err.slice(0, 500)}`));
+        reject(new SolverUnavailableError(`solver subprocess produced no output (exit ${code}); stderr: ${err.slice(0, 4000)}`));
         return;
       }
       try {
         resolve(JSON.parse(out) as SolverResult);
       } catch {
-        reject(new SolverUnavailableError(`solver subprocess returned invalid JSON; stderr: ${err.slice(0, 500)}`));
+        reject(new SolverUnavailableError(`solver subprocess returned invalid JSON; stderr: ${err.slice(0, 4000)}`));
       }
     });
     child.stdin.write(JSON.stringify(payload));
