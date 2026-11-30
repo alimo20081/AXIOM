@@ -1,7 +1,7 @@
 // Phase B review — reproduces password.ts corrections (finding SEC3).
 import { describe, expect, test } from "bun:test";
 import { scryptSync } from "crypto";
-import { hashPassword, verifyPassword, SCRYPT_PARAMS } from "@/lib/auth/password";
+import { hashPassword, passwordNeedsRehash, verifyPassword, SCRYPT_PARAMS } from "@/lib/auth/password";
 
 describe("scrypt password hashing (review correction SEC3)", () => {
   test("async hash/verify roundtrip", async () => {
@@ -24,6 +24,7 @@ describe("scrypt password hashing (review correction SEC3)", () => {
     const legacy = `scrypt$16384$8$1$${salt.toString("hex")}$${oldHash.toString("hex")}`;
     await expect(verifyPassword("Legacy-Vector-Passphrase-2026", legacy)).resolves.toBe(true);
     await expect(verifyPassword("nope", legacy)).resolves.toBe(false);
+    expect(passwordNeedsRehash(legacy)).toBe(true);
   });
 
   test("malformed stored hash is rejected, never throws", async () => {
@@ -31,9 +32,16 @@ describe("scrypt password hashing (review correction SEC3)", () => {
     await expect(verifyPassword("x", "scrypt$1$2$3$zz$zz")).resolves.toBe(false);
   });
 
+  test("extreme stored work factors are rejected before expensive allocation", async () => {
+    const salt = "aabbccddeeff00112233445566778899";
+    const hash = "00".repeat(64);
+    await expect(verifyPassword("x", `scrypt$1073741824$8$1${salt}${hash}`)).resolves.toBe(false);
+  });
+
   test("new hashes embed the raised parameters", async () => {
     const h = await hashPassword("x");
     const parts = h.split("$");
     expect(Number(parts[1])).toBe(131072);
+    expect(passwordNeedsRehash(h)).toBe(false);
   });
 });
