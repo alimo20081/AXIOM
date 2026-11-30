@@ -59,7 +59,7 @@ export async function exportResponse(
         },
       });
     }
-    const buf = exportPdfBytes(grids);
+    const buf = await exportPdfBytes(grids);
     return new NextResponse(new Uint8Array(buf), {
       status: 200,
       headers: {
