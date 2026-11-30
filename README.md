@@ -9,7 +9,9 @@ AXIOM is an Arabic-first school timetable platform with a bilingual interface (A
 ## What it does
 
 - **School setup:** academic years, grades, classes, subjects, teachers, assignments, periods, rooms, and scheduling rules.
-- **Teacher requests:** teachers submit weekly lesson demands and availability preferences for administrative review.
+- **Teacher requests:** teachers submit weekly lesson demands and availability preferences in plain Arabic or English for administrative review.
+- **Multi-subject teachers:** teachers can hold verified qualifications in multiple subjects and receive assignments for each qualified subject.
+- **Complete timetables:** every active class must have a lesson in every teaching period; breaks are excluded, and incomplete weekly loads are rejected before solving.
 - **AI-assisted interpretation:** AI helps interpret free-text requests; it does not create, edit, or publish timetables.
 - **Constraint-based scheduling:** a Python solver uses Google OR-Tools CP-SAT to generate candidate timetables.
 - **Independent validation:** generated and manually edited timetables are checked against scheduling and resource constraints.
