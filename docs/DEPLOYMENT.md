@@ -5,7 +5,8 @@
 | Component | Purpose | Sandbox/demo |
 | --- | --- | --- |
 | Next.js app (`bun run dev` / `bun .next/standalone/server.js`) | UI + all APIs (modular monolith) | dev server, port 3000 |
-| SQLite (`db/custom.db`) | database (production target: PostgreSQL) | file |
+| SQLite (`db/custom.db`) | local development and SQLite CI only | file |
+| PostgreSQL (Supabase or managed PostgreSQL) | production database | remote PostgreSQL connection; use the PostgreSQL Prisma schema/client |
 | Python export/export environment (`.venv`) | CP-SAT solver subprocess + PDF export (reportlab + Arabic shaping) | `.venv/bin/python` (ortools, fastapi, uvicorn, reportlab, arabic-reshaper, python-bidi, pillow, zxing-cpp) — self-healed at every boot by `scripts/ensure-python-runtime.sh` (the project archive EXCLUDES `.venv`, so a plain recycle would otherwise lose it) |
 
 Optional components:
@@ -14,11 +15,29 @@ Optional components:
   `uvicorn solver.service:app`) instead of the per-solve subprocess.
 * **FCM push** — set `FCM_CREDENTIALS_JSON` (see NOTIFICATIONS.md).
 
+
+## PostgreSQL production build and migration
+
+The default development commands generate the SQLite Prisma client. Do not point that client at a PostgreSQL URL.
+
+For a PostgreSQL deployment (including Supabase), use the PostgreSQL schema for both client generation and migrations:
+
+```bash
+bun run db:postgres:validate
+bun run db:postgres:generate
+bun run db:postgres:deploy
+bun run build:postgres
+```
+
+Set `DATABASE_URL` to the PostgreSQL connection string in the hosting provider's server-side environment. For Supabase, use a server-side connection string with SSL enabled. Never expose it as a `NEXT_PUBLIC_*` variable.
+
+The PostgreSQL CI job starts a disposable PostgreSQL 16 instance, applies the actual migration, seeds the synthetic school, checks that each of its six classes has exactly 40 assigned teaching periods, verifies the multi-subject teacher qualification, and builds the application using the PostgreSQL-generated Prisma client.
+
 ## Environment variables
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `DATABASE_URL` | yes | SQLite file or PostgreSQL URL |
+| `DATABASE_URL` | yes | SQLite URL for local development, PostgreSQL URL for production. The generated Prisma client must match the provider. |
 | `AXIOM_TRUSTED_ORIGINS` | behind a proxy | comma-separated PUBLIC origins the app is served from — the CSRF Origin guard accepts same-host OR these (DECISION-23; fixes the all-mutations-403 class behind Host-rewriting proxies) |
 | `AXIOM_PUBLIC_BASE_URL` | behind a proxy | the PUBLIC origin used to mint public timetable links + QR codes (without it QR codes encode the internal origin and are unscannable) |
 | `AXIOM_SOLVER_URL` | no | solver HTTP service (subprocess transport otherwise) |
