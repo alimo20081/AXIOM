@@ -365,7 +365,8 @@ describe("Phase G — versioning & publishing", () => {
               (b) =>
                 b.assignment.classGroupId === fx.classB &&
                 b.dayIndex === a.dayIndex &&
-                b.periodIndex === a.periodIndex &&
+                a.periodIndex < b.periodIndex + b.length &&
+                b.periodIndex < a.periodIndex + a.length &&
                 b.assignment.teacherId !== a.assignment.teacherId,
             )
             .map((b) => ({ a, b })),
