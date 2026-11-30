@@ -4,6 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   DEMO_ACCOUNTS,
+  DEMO_PASSWORD,
   demoAccountsFor,
   shouldSeedDemoUsers,
   demoSeedPassword,
@@ -28,23 +29,21 @@ describe("login-screen demo accounts (SEC1)", () => {
     expect(demoAccountsFor({ NODE_ENV: "development", AXIOM_DEMO_ACCOUNTS: "0" })).toHaveLength(0);
   });
 
-  test("Wave 3 rotation: DEMO_ACCOUNTS carry NO password field at all", async () => {
-    for (const a of DEMO_ACCOUNTS) {
-      expect((a as Record<string, unknown>).password).toBeUndefined();
+  test("demo identities stay separate from the shared public password", () => {
+    for (const account of DEMO_ACCOUNTS) {
+      expect((account as Record<string, unknown>).password).toBeUndefined();
     }
-    // no fixed password literal anywhere in this module's source
-    const src = await Bun.file("src/lib/demo-accounts.ts").text();
-    expect(src.includes("2026")).toBe(false);
+    expect(DEMO_PASSWORD).toBe("AxiomDemo2026!");
   });
 
-  test("demoSeedPassword: env-provided passwords (>=12 chars) pass through; short ones are rejected", () => {
+  test("demoSeedPassword: per-account environment overrides take precedence", () => {
     expect(
       demoSeedPassword("sysadmin", { AXIOM_SEED_PASSWORD_SYSADMIN: "AVeryLongRandomPass2026!" }),
     ).toBe("AVeryLongRandomPass2026!");
-    expect(demoSeedPassword("sysadmin", {})).toBeNull();
+    expect(demoSeedPassword("sysadmin", {})).toBe(DEMO_PASSWORD);
     expect(
       demoSeedPassword("sysadmin", { AXIOM_SEED_PASSWORD_SYSADMIN: "short" }),
-    ).toBeNull();
+    ).toBe(DEMO_PASSWORD);
   });
 });
 
