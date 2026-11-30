@@ -114,6 +114,7 @@ async function main() {
     ["COMPUTER", "الحاسب الآلي", "Computer Science", "#EC4899", 2, 1, true],
     ["PE", "التربية الرياضية", "Physical Education", "#14B8A6", 2, 1, true],
     ["ART", "التربية الفنية", "Art", "#F97316", 1, 1, false],
+    ["STUDY", "دراسة وأنشطة موجهة", "Guided Study & Activities", "#64748B", 14, 1, false],
   ];
   const subjectIds: Record<string, string> = {};
   for (const [code, nameAr, nameEn, color, weekly, block, special] of subjectDefs) {
@@ -166,6 +167,12 @@ async function main() {
     ["T10", "عمر ياسر فؤاد", "Omar Yasser Fouad", 25],
     ["T11", "رانيا صابر حسين", "Rania Saber Hussein", 25],
     ["T12", "ليلى ثابت مرعي", "Layla Thabet Maraie", 25],
+    ["T13", "مريم عادل", "Mariam Adel", 25],
+    ["T14", "يوسف محمود", "Youssef Mahmoud", 25],
+    ["T15", "ندى إبراهيم", "Nada Ibrahim", 25],
+    ["T16", "كريم سامح", "Karim Sameh", 25],
+    ["T17", "ملك أحمد", "Malak Ahmed", 25],
+    ["T18", "زياد حسن", "Ziad Hassan", 25],
   ];
   const teacherIds: Record<string, string> = {};
   for (const [code, nameAr, nameEn, maxLoad] of teacherDefs) {
@@ -186,6 +193,7 @@ async function main() {
     T01: ["MATH"], T02: ["MATH"], T03: ["ENGLISH"], T04: ["ENGLISH"],
     T05: ["SCIENCE"], T06: ["SCIENCE"], T07: ["ARABIC"], T08: ["ARABIC"],
     T09: ["SOCIAL", "RELIGION"], T10: ["COMPUTER"], T11: ["PE"], T12: ["ART"],
+    T13: ["STUDY"], T14: ["STUDY"], T15: ["STUDY"], T16: ["STUDY"], T17: ["STUDY"], T18: ["STUDY"],
   };
   const qualRows = Object.entries(qualDefs).flatMap(([code, subs]) =>
     subs.map((sub) => ({
@@ -201,22 +209,22 @@ async function main() {
   const perClass: Record<string, AssignRow[]> = {
     "4/1": [["ARABIC", "T07", 5], ["MATH", "T01", 5], ["ENGLISH", "T03", 4],
             ["SCIENCE", "T05", 3], ["SOCIAL", "T09", 2], ["RELIGION", "T09", 2],
-            ["COMPUTER", "T10", 2], ["PE", "T11", 2], ["ART", "T12", 1]],
+            ["COMPUTER", "T10", 2], ["PE", "T11", 2], ["ART", "T12", 1, ["STUDY", "T13", 14]],
     "4/2": [["ARABIC", "T07", 5], ["MATH", "T01", 5], ["ENGLISH", "T03", 4],
             ["SCIENCE", "T05", 3], ["SOCIAL", "T09", 2], ["RELIGION", "T09", 2],
-            ["COMPUTER", "T10", 2], ["PE", "T11", 2], ["ART", "T12", 1]],
+            ["COMPUTER", "T10", 2], ["PE", "T11", 2], ["ART", "T12", 1, ["STUDY", "T14", 14]],
     "5/1": [["ARABIC", "T08", 5], ["MATH", "T02", 5], ["ENGLISH", "T04", 4],
             ["SCIENCE", "T05", 3], ["SOCIAL", "T09", 2], ["RELIGION", "T09", 2],
-            ["COMPUTER", "T10", 2], ["PE", "T11", 2], ["ART", "T12", 1]],
+            ["COMPUTER", "T10", 2], ["PE", "T11", 2], ["ART", "T12", 1, ["STUDY", "T15", 14]],
     "5/2": [["ARABIC", "T08", 5], ["MATH", "T02", 5], ["ENGLISH", "T04", 4],
             ["SCIENCE", "T05", 3], ["SOCIAL", "T09", 2], ["RELIGION", "T09", 2],
-            ["COMPUTER", "T10", 2], ["PE", "T11", 2], ["ART", "T12", 1]],
+            ["COMPUTER", "T10", 2], ["PE", "T11", 2], ["ART", "T12", 1, ["STUDY", "T16", 14]],
     "6/1": [["ARABIC", "T07", 5], ["MATH", "T01", 5], ["ENGLISH", "T04", 4],
             ["SCIENCE", "T06", 3], ["SOCIAL", "T09", 2], ["RELIGION", "T09", 2],
-            ["COMPUTER", "T10", 2], ["PE", "T11", 2], ["ART", "T12", 1]],
+            ["COMPUTER", "T10", 2], ["PE", "T11", 2], ["ART", "T12", 1, ["STUDY", "T17", 14]],
     "6/2": [["ARABIC", "T07", 5], ["MATH", "T01", 5], ["ENGLISH", "T04", 4],
             ["SCIENCE", "T06", 3], ["SOCIAL", "T09", 2], ["RELIGION", "T09", 2],
-            ["COMPUTER", "T10", 2], ["PE", "T11", 2], ["ART", "T12", 1]],
+            ["COMPUTER", "T10", 2], ["PE", "T11", 2], ["ART", "T12", 1, ["STUDY", "T18", 14]],
   };
   const defaultRooms: Record<string, string> = {
     "4/1": "R101", "4/2": "R102", "5/1": "R103",
