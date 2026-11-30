@@ -1,8 +1,8 @@
 // AXIOM — GET/POST /api/public-links (Wave 3, Phase I; ADR-026).
 // Admin-only (publiclinks.manage). GET lists every class with its link state;
-// POST creates-or-reactivates the link for a class (idempotent: an existing
-// ACTIVE link is returned as-is; a revoked/expired link is re-activated with
-// a FRESH token only when explicitly regenerated).
+// POST creates a link or updates the expiry of an active link. Revoked or
+// expired links require the explicit regenerate endpoint so old QR tokens
+// cannot be silently reused.
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { authorizeRequest, assertSameOrigin } from "@/lib/route-guards";
@@ -54,8 +54,9 @@ export async function POST(req: NextRequest) {
 
   const result = await db.$transaction(async (tx) => {
     const existing = await tx.publicLink.findUnique({ where: { classGroupId } });
-    if (existing && existing.enabled && existing.revokedAt === null) {
-      // reactivate semantics: keep the token; optionally update expiry
+    if (existing) {
+      if (!linkIsActive(existing)) return { kind: "regeneration_required" as const };
+
       const updated = await tx.publicLink.update({
         where: { id: existing.id },
         data: { expiresAt: expiresAt ?? existing.expiresAt },
@@ -69,8 +70,9 @@ export async function POST(req: NextRequest) {
         entityId: existing.id,
         after: { classGroupId, outcome: "EXISTING_ACTIVE" },
       });
-      return updated;
+      return { kind: "link" as const, link: updated };
     }
+
     const created = await tx.publicLink.create({
       data: {
         classGroupId,
@@ -87,10 +89,17 @@ export async function POST(req: NextRequest) {
       entityId: created.id,
       after: { classGroupId },
     });
-    return created;
+    return { kind: "link" as const, link: created };
   });
 
+  if (result.kind === "regeneration_required") {
+    return NextResponse.json(
+      { error: { code: "LINK_REGENERATION_REQUIRED" } },
+      { status: 409 },
+    );
+  }
+
   return NextResponse.json({
-    link: publicLinkView(result, cls, cls.grade, publicBase(req)),
+    link: publicLinkView(result.link, cls, cls.grade, publicBase(req)),
   });
 }
