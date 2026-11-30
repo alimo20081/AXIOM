@@ -113,6 +113,7 @@ class SchedulingModel:
         self.teacher_weekly_periods: dict[str, int] = {}
         self.locks_by_assignment: dict[str, list[Lock]] = {}
         self.pref_vars: dict = {}  # teacher id -> preference-penalty IntVar (L1)
+        self._objectives_built = False
         # structural helpers
         self._teaching_orders: list[int] = sorted(
             p.orderIndex for p in ds.periods if p.kind == "TEACHING"
@@ -154,7 +155,7 @@ class SchedulingModel:
 
     # ── main build ─────────────────────────────────────────────────────────
 
-    def build(self) -> "SchedulingModel":
+    def build(self, include_objectives: bool = True) -> "SchedulingModel":
         ds = self.ds
         self._build_lock_index()
         self._build_sessions()
@@ -164,9 +165,23 @@ class SchedulingModel:
         self._teacher_availability()
         self._room_availability()
         self._admin_constraints()
+        if include_objectives:
+            self.build_objectives()
+        return self
+
+    def build_objectives(self) -> "SchedulingModel":
+        """Attach soft-penalty auxiliaries after a feasibility-only solve.
+
+        These variables do not affect hard feasibility. Deferring them keeps
+        the first-solution search focused on the placement model instead of
+        spending propagation/search effort on optimization bookkeeping.
+        """
+        if self._objectives_built:
+            return self
         self._demand_preferences()
         self._quality_penalties()
         self._record_teacher_scales()
+        self._objectives_built = True
         return self
 
     def _build_lock_index(self) -> None:
