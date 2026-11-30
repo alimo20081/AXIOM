@@ -76,15 +76,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: { code: "INVALID_CREDENTIALS" } }, { status: 401 });
   }
 
-  // Upgrade valid legacy hashes after successful authentication. This keeps
-  // old accounts working while moving them to the current scrypt work factor.
-  if (passwordNeedsRehash(user.passwordHash)) {
-    await db.user.update({
-      where: { id: user.id },
-      data: { passwordHash: await hashPassword(body.password) },
-    });
-  }
-
   if (user.status !== "ACTIVE") {
     await audit(
       {
@@ -97,6 +88,15 @@ export async function POST(req: NextRequest) {
       { critical: true },
     );
     return NextResponse.json({ error: { code: "ACCOUNT_DISABLED" } }, { status: 403 });
+  }
+
+  // Upgrade valid legacy hashes after successful authentication. This keeps
+  // old accounts working while moving them to the current scrypt work factor.
+  if (passwordNeedsRehash(user.passwordHash)) {
+    await db.user.update({
+      where: { id: user.id },
+      data: { passwordHash: await hashPassword(body.password) },
+    });
   }
 
   const token = await createSession(user.id, ip, userAgent);
