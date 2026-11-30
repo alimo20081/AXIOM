@@ -50,7 +50,7 @@ export function SolverSection({ ctx }: { ctx: Ctx }) {
     elements: ExplanationElement[];
     note?: string;
   } | null>(null);
-  const [timeBudget, setTimeBudget] = useState("15");
+  const [timeBudget, setTimeBudget] = useState("45");
   const [regenClasses, setRegenClasses] = useState<Record<string, boolean>>({});
   const [baseline, setBaseline] = useState("none");
 
@@ -86,7 +86,7 @@ export function SolverSection({ ctx }: { ctx: Ctx }) {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            maxTimeSeconds: parseInt(timeBudget, 10) || 15,
+            maxTimeSeconds: parseInt(timeBudget, 10) || 45,
             ...(scope.kind === "CLASSES" ? { scope } : {}),
             ...(baseline !== "none" ? { baselineTimetableId: baseline } : {}),
           }),
@@ -144,7 +144,7 @@ export function SolverSection({ ctx }: { ctx: Ctx }) {
               <Select value={timeBudget} onValueChange={setTimeBudget}>
                 <SelectTrigger className="w-20"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {["10", "15", "20"].map((s) => (
+                  {["15", "30", "45"].map((s) => (
                     <SelectItem key={s} value={s}>{s}</SelectItem>
                   ))}
                 </SelectContent>
