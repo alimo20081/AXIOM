@@ -193,6 +193,7 @@ class Dataset:
     schoolDays: list[int]
     datasetVersion: int
     regenScope: RegenScope
+    requireFullCoverage: bool
     periods: list[Period]
     classes: list[ClassEntity]
     subjects: list[Subject]
@@ -423,6 +424,7 @@ def parse_dataset(raw: Any) -> Dataset:
         kind=regen_kind,
         ids=_str_list(regen.get("ids", []), "dataset.meta.regenScope.ids"),
     )
+    require_full_coverage = _bool(meta.get("requireFullCoverage", True), "dataset.meta.requireFullCoverage", default=True)
 
     periods: list[Period] = []
     for i, p in enumerate(_list(d.get("periods"), "dataset.periods")):
@@ -625,6 +627,7 @@ def parse_dataset(raw: Any) -> Dataset:
         schoolDays=school_days,
         datasetVersion=version,
         regenScope=regen_scope,
+        requireFullCoverage=require_full_coverage,
         periods=periods,
         classes=classes,
         subjects=subjects,
