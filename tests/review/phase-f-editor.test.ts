@@ -127,7 +127,73 @@ async function loadLessons(id: string) {
   return payload.timetable.lessons as Array<{
     id: string; assignmentId: string; dayIndex: number; periodIndex: number;
     length: number; roomId: string | null; isLocked: boolean;
+    assignment: { classGroupId: string; teacherId: string };
   }>;
+}
+
+type EditorLesson = Awaited<ReturnType<typeof loadLessons>>[number];
+
+async function findValidLessonSwap(
+  timetableId: string,
+  lessons: EditorLesson[],
+): Promise<{ a: EditorLesson; b: EditorLesson; swapped: EditorLesson[] }> {
+  const teacherBusy = (teacherId: string, day: number, period: number, exceptId: string) =>
+    lessons.some(
+      (l) =>
+        l.id !== exceptId &&
+        l.assignment.teacherId === teacherId &&
+        l.dayIndex === day &&
+        period >= l.periodIndex &&
+        period < l.periodIndex + l.length,
+    );
+
+  for (let i = 0; i < lessons.length; i++) {
+    const a = lessons[i];
+    if (a.length !== 1 || a.isLocked) continue;
+    for (let j = i + 1; j < lessons.length; j++) {
+      const b = lessons[j];
+      if (
+        b.length !== 1 || b.isLocked ||
+        a.assignmentId === b.assignmentId ||
+        a.assignment.classGroupId !== b.assignment.classGroupId ||
+        a.assignment.teacherId === b.assignment.teacherId ||
+        a.roomId !== b.roomId ||
+        (a.dayIndex === b.dayIndex && a.periodIndex === b.periodIndex)
+      ) continue;
+
+      // The class remains occupied at exactly the same two slots. Keeping
+      // the room fixed preserves room occupancy; teachers must be free at
+      // the opposite slot. The preview endpoint verifies every remaining
+      // hard and strict scheduling rule before the test accepts the swap.
+      if (
+        teacherBusy(a.assignment.teacherId, b.dayIndex, b.periodIndex, a.id) ||
+        teacherBusy(b.assignment.teacherId, a.dayIndex, a.periodIndex, b.id)
+      ) continue;
+
+      const swapped = lessons.map((l) => {
+        if (l.id === a.id) return { ...l, dayIndex: b.dayIndex, periodIndex: b.periodIndex };
+        if (l.id === b.id) return { ...l, dayIndex: a.dayIndex, periodIndex: a.periodIndex };
+        return l;
+      });
+      const preview = await previewRoute.POST(
+        apiReq(`/api/timetables/${timetableId}/preview`, "POST", {
+          token: fx.adminToken,
+          body: {
+            lessons: swapped.map((l) => ({
+              id: l.id, assignmentId: l.assignmentId, dayIndex: l.dayIndex,
+              periodIndex: l.periodIndex, length: l.length, roomId: l.roomId,
+              isLocked: l.isLocked,
+            })),
+          },
+        }),
+        { params: Promise.resolve({ id: timetableId }) },
+      );
+      if (preview.status !== 200) continue;
+      const { verdict } = await preview.json();
+      if (verdict.structuralPassed && verdict.strictPassed) return { a, b, swapped };
+    }
+  }
+  throw new Error("No strictly valid in-class lesson swap was found in the generated timetable");
 }
 
 describe("Phase F — editor APIs (centralized mutation pipeline)", () => {
@@ -230,41 +296,22 @@ describe("Phase F — editor APIs (centralized mutation pipeline)", () => {
   );
 
   test(
-    "save: a legal move persists; checksum rotates; audit written",
+    "save: a legal full-coverage lesson swap persists; checksum rotates; audit written",
     { timeout: 120_000 },
     async () => {
       const lessons = await loadLessons(fx.draftId);
-      // A full-coverage timetable has no empty class slots. Swap two
-      // occurrences of the same assignment instead: class, teacher, room,
-      // and assignment constraints remain attached to the same valid slots.
-      const pair = lessons
-        .filter((l) => l.length === 1 && !l.isLocked)
-        .flatMap((a, i, all) =>
-          all.slice(i + 1)
-            .filter((b) =>
-              b.assignmentId === a.assignmentId &&
-              b.roomId === a.roomId &&
-              (a.dayIndex !== b.dayIndex || a.periodIndex !== b.periodIndex),
-            )
-            .map((b) => ({ a, b })),
-        )[0];
-      expect(pair).toBeDefined();
-      const { a, b } = pair!;
-      const swapped = lessons.map((l) => {
-        if (l.id === a.id) return { ...l, dayIndex: b.dayIndex, periodIndex: b.periodIndex };
-        if (l.id === b.id) return { ...l, dayIndex: a.dayIndex, periodIndex: a.periodIndex };
-        return l;
-      });
-
-      const payloadLessons: LessonIn[] = swapped.map((l) => ({
-        id: l.id, assignmentId: l.assignmentId, dayIndex: l.dayIndex,
-        periodIndex: l.periodIndex, length: l.length, roomId: l.roomId,
-        isLocked: l.isLocked,
-      }));
+      const swap = await findValidLessonSwap(fx.draftId, lessons);
       const res = await lessonsRoute.PUT(
         apiReq(`/api/timetables/${fx.draftId}/lessons`, "PUT", {
           token: fx.adminToken,
-          body: { lessons: payloadLessons, baseChecksum: fx.checksum },
+          body: {
+            lessons: swap.swapped.map((l) => ({
+              id: l.id, assignmentId: l.assignmentId, dayIndex: l.dayIndex,
+              periodIndex: l.periodIndex, length: l.length, roomId: l.roomId,
+              isLocked: l.isLocked,
+            })),
+            baseChecksum: fx.checksum,
+          },
         }),
         { params: Promise.resolve({ id: fx.draftId }) },
       );
@@ -275,25 +322,20 @@ describe("Phase F — editor APIs (centralized mutation pipeline)", () => {
       expect(data.verdict.strictPassed).toBe(true);
       expect(data.timetable.checksum).not.toBe(fx.checksum);
 
-      // DB reflects the move
       const dbLessons = await db.timetableLesson.findMany({
         where: { timetableId: fx.draftId },
       });
-      expect(dbLessons.some((l) =>
-        l.id === a.id && l.dayIndex === b.dayIndex &&
-        l.periodIndex === b.periodIndex,
-      )).toBe(true);
+      const movedA = dbLessons.find((l) => l.id === swap.a.id)!;
+      const movedB = dbLessons.find((l) => l.id === swap.b.id)!;
+      expect([movedA.dayIndex, movedA.periodIndex]).toEqual([swap.b.dayIndex, swap.b.periodIndex]);
+      expect([movedB.dayIndex, movedB.periodIndex]).toEqual([swap.a.dayIndex, swap.a.periodIndex]);
 
-      // generatedBy flips to MANUAL on a SOLVER draft
       const tt = await db.timetable.findUniqueOrThrow({ where: { id: fx.draftId } });
       expect(tt.generatedBy).toBe("MANUAL");
-
-      // audit row
       const audit = await db.auditLog.findFirst({
         where: { action: "timetable.lessons.save", entityId: fx.draftId },
       });
       expect(audit?.actorUserId).toBe(fx.adminId);
-
       fx.checksum = data.timetable.checksum;
     },
   );
