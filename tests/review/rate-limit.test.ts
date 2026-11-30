@@ -3,6 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   clientIpFromXff,
+  consumeRateLimit,
   isRateLimited,
   recordRateFailure,
   sweepRateMap,
@@ -36,6 +37,17 @@ describe("client IP extraction (SEC4)", () => {
 });
 
 describe("failure window limiter (SEC4)", () => {
+  test("consumes allowed public requests and blocks the next one", () => {
+    const windows = new Map<string, RateWindow>();
+    const opts = { windowMs: 60_000, max: 30 };
+    const now = Date.now();
+    for (let i = 0; i < 30; i++) {
+      expect(consumeRateLimit(windows, "visitor", opts, now)).toBe(true);
+    }
+    expect(consumeRateLimit(windows, "visitor", opts, now)).toBe(false);
+    expect(consumeRateLimit(windows, "visitor", opts, now + 60_001)).toBe(true);
+  });
+
   test("blocks only after max failures within the window", () => {
     const m = new Map<string, RateWindow>();
     const key = "203.0.113.7";
