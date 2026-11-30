@@ -33,9 +33,9 @@ describe("dataset builder — seeded school (real data)", () => {
     expect(errors).toEqual([]);
     expect(warnings).toEqual([]);
     expect(dataset.meta.schoolDays).toEqual([0, 1, 2, 3, 4]);
-    expect(dataset.assignments.length).toBe(54);
+    expect(dataset.assignments.length).toBe(60);
     expect(dataset.classes.length).toBe(6);
-    expect(dataset.teachers.length).toBe(12);
+    expect(dataset.teachers.length).toBe(18);
     expect(dataset.rooms.length).toBe(9);
     // period structure: 8 teaching + 1 break, break at orderIndex 5
     const teaching = dataset.periods.filter((p) => p.kind === "TEACHING");
@@ -48,7 +48,7 @@ describe("dataset builder — seeded school (real data)", () => {
     const year = await db.academicYear.findFirstOrThrow({ where: { isCurrent: true } });
     const { dataset } = await buildSolverDataset({ academicYearId: year.id });
     const total = dataset.assignments.reduce((s, a) => s + a.weeklyPeriods, 0);
-    expect(total).toBe(156);
+    expect(total).toBe(240);
     // block policy: assignment cap ≤ subject cap ≤ 4
     for (const a of dataset.assignments) {
       expect(a.maxBlockLength).toBeGreaterThanOrEqual(1);
@@ -108,7 +108,7 @@ describe("dataset builder — seeded school (real data)", () => {
     const load = dataset.constraints.find((c) => c.type === "MAX_WEEKLY_LOAD")!;
     expect(load.isHard).toBe(true);
     expect(load.params.maxLessons).toBe(25);
-    expect(load.appliesToTeachers.length).toBe(12);
+    expect(load.appliesToTeachers.length).toBe(18);
     // FORBIDDEN_SLOT period 8 for one grade applies to that grade's classes (2)
     const forbidden = dataset.constraints.find((c) => c.type === "FORBIDDEN_SLOT")!;
     expect(forbidden.params.periods).toEqual([8]);
