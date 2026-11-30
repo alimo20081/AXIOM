@@ -201,62 +201,99 @@ async function saveLessons(id: string, lessons: LessonOut[]) {
 }
 
 
-/** Swap the positions of two single lessons (both taught by the same
- * teacher, different classes): internally valid when each lesson lands on
- * the other's now-vacated slot AND that slot has no OTHER lesson of the
- * landing class (class + room collisions impossible: the teacher's slot
- * set is unchanged; each class lands where the other's lesson left). */
-function swapped(
+/** A full-coverage timetable has no empty class slots. Keep edits within
+ * each class by swapping two lesson positions, then verify every hard
+ * collision dimension against the complete resulting timetable. */
+function swapPositions(
   lessons: LessonOut[],
   a: LessonOut,
   b: LessonOut,
 ): LessonOut[] {
   return lessons.map((l) => {
-    if (l.id === a.id) {
-      return { ...l, dayIndex: b.dayIndex, periodIndex: b.periodIndex };
-    }
-    if (l.id === b.id) {
-      return { ...l, dayIndex: a.dayIndex, periodIndex: a.periodIndex };
-    }
+    if (l.id === a.id) return { ...l, dayIndex: b.dayIndex, periodIndex: b.periodIndex };
+    if (l.id === b.id) return { ...l, dayIndex: a.dayIndex, periodIndex: a.periodIndex };
     return l;
   });
 }
 
-/** Pick a swappable PAIR of single lessons of the same teacher from two
- * different classes: the two slots must be free of the OTHER class's
- * remaining lessons (then the swap is collision-free in class, room, and
- * teacher dimensions). T01 teaches math in three classes → many pairs. */
-function pickSwapPair(
-  lessons: LessonOut[],
-  teacherId: string,
-  classIds: string[],
-): { a: LessonOut; b: LessonOut } {
-  const singles = lessons.filter(
-    (l) => l.assignment.teacherId === teacherId && l.length === 1,
-  );
-  const classBusy = (classId: string, day: number, period: number, exclude: string) =>
-    lessons.some(
-      (l) =>
-        l.id !== exclude &&
-        l.assignment.classGroupId === classId &&
-        l.dayIndex === day &&
-        period >= l.periodIndex &&
-        period < l.periodIndex + l.length,
-    );
-  for (const a of singles) {
-    for (const b of singles) {
-      if (a.assignment.classGroupId === b.assignment.classGroupId) continue;
-      if (!classIds.includes(a.assignment.classGroupId)) continue;
-      if (!classIds.includes(b.assignment.classGroupId)) continue;
-      // a lands on b's slot: that slot must be free of a's class (except b,
-      // which is leaving it — b is of the other class, so nothing of a's
-      // class may be there); vice versa for b
-      const aOk = !classBusy(a.assignment.classGroupId, b.dayIndex, b.periodIndex, a.id);
-      const bOk = !classBusy(b.assignment.classGroupId, a.dayIndex, a.periodIndex, b.id);
-      if (aOk && bOk) return { a, b };
+function hasNoScheduleCollisions(lessons: LessonOut[]): boolean {
+  for (let i = 0; i < lessons.length; i++) {
+    const a = lessons[i];
+    for (let j = i + 1; j < lessons.length; j++) {
+      const b = lessons[j];
+      if (a.dayIndex !== b.dayIndex) continue;
+      const overlaps =
+        a.periodIndex < b.periodIndex + b.length &&
+        b.periodIndex < a.periodIndex + a.length;
+      if (!overlaps) continue;
+      if (a.assignment.classGroupId === b.assignment.classGroupId) return false;
+      if (a.assignment.teacherId === b.assignment.teacherId) return false;
+      if (a.roomId && a.roomId === b.roomId) return false;
     }
   }
-  throw new Error("no swappable pair found for the teacher across classes");
+  return true;
+}
+
+/** Prefer swapping two occurrences of the same assignment. This preserves
+ * class, teacher, room, and assignment-specific slot eligibility exactly. */
+function pickSameAssignmentSwap(lessons: LessonOut[]): { a: LessonOut; b: LessonOut } {
+  const singles = lessons.filter((l) => l.length === 1 && !l.isLocked);
+  for (let i = 0; i < singles.length; i++) {
+    for (let j = i + 1; j < singles.length; j++) {
+      const a = singles[i];
+      const b = singles[j];
+      if (a.assignmentId !== b.assignmentId || a.roomId !== b.roomId) continue;
+      if (a.dayIndex === b.dayIndex && a.periodIndex === b.periodIndex) continue;
+      return { a, b };
+    }
+  }
+  throw new Error("no same-assignment single-period pair available for a legal timetable swap");
+}
+
+/** Create two within-class swaps. The T01 lesson in class B lands on the
+ * original T01 slot in class A, while the class-A T01 lesson moves away.
+ * Each class stays fully occupied, and the whole draft remains collision-free.
+ * Publishing class B alone must then conflict with the already-published
+ * original class-A version. */
+function findCrossVersionEdit(
+  lessons: LessonOut[],
+  classA: string,
+  classB: string,
+  teacherId: string,
+): { edited: LessonOut[]; classALesson: LessonOut; classBLesson: LessonOut } {
+  const aLessons = lessons.filter(
+    (l) => l.assignment.classGroupId === classA &&
+      l.assignment.teacherId === teacherId && l.length === 1 && !l.isLocked,
+  );
+  const bLessons = lessons.filter(
+    (l) => l.assignment.classGroupId === classB &&
+      l.assignment.teacherId === teacherId && l.length === 1 && !l.isLocked,
+  );
+
+  for (const a of aLessons) {
+    for (const c of bLessons) {
+      if (a.dayIndex === c.dayIndex && a.periodIndex === c.periodIndex) continue;
+      const b = lessons.find((l) =>
+        l.assignment.classGroupId === classA && l.id !== a.id &&
+        l.length === 1 && !l.isLocked &&
+        l.dayIndex === c.dayIndex && l.periodIndex === c.periodIndex,
+      );
+      const d = lessons.find((l) =>
+        l.assignment.classGroupId === classB && l.id !== c.id &&
+        l.length === 1 && !l.isLocked &&
+        l.dayIndex === a.dayIndex && l.periodIndex === a.periodIndex,
+      );
+      if (!b || !d || b.assignment.teacherId === teacherId || d.assignment.teacherId === teacherId) {
+        continue;
+      }
+
+      const edited = swapPositions(swapPositions(lessons, a, b), c, d);
+      if (hasNoScheduleCollisions(edited)) {
+        return { edited, classALesson: a, classBLesson: c };
+      }
+    }
+  }
+  throw new Error("no collision-free two-class swap can create the cross-version teacher conflict");
 }
 
 describe("Phase G — versioning & publishing", () => {
@@ -386,79 +423,11 @@ describe("Phase G — versioning & publishing", () => {
       expect(res.status).toBe(200);
       fx.ttIds.push((await res.json()).publishedIds[0]);
 
-      // step 2: build the conflicting edit — a SWAP of two T01 single
-      // lessons between two of T01's classes (checked in BOTH directions:
-      // each slot must be free of the OTHER class's remaining lessons;
-      // T01's slot set is unchanged, so the swap is always internally
-      // valid). T01 teaches math in 4/1, 4/2 and 5/1 → many candidates.
-      const t01Classes = [
-        ...new Set(
-          lessons
-            .filter((l) => l.assignment.teacherId === fx.teacherId && l.length === 1)
-            .map((l) => l.assignment.classGroupId),
-        ),
-      ];
-      expect(t01Classes.length).toBeGreaterThanOrEqual(2);
-
-      const busyByClass = (classId: string, d: number, o: number, excludeIds: string[]) =>
-        lessons.some(
-          (l) =>
-            !excludeIds.includes(l.id) &&
-            l.assignment.classGroupId === classId &&
-            l.dayIndex === d &&
-            o >= l.periodIndex && o < l.periodIndex + l.length,
-        );
-
-      type Plan = {
-        x: string; y: string;
-        mathA: LessonOut; mathB: LessonOut;
-      };
-      let plan: Plan | null = null;
-      outer: for (const x of t01Classes) {
-        for (const y of t01Classes) {
-          if (x === y) continue;
-          const mathAs = lessons.filter(
-            (l) =>
-              l.assignment.classGroupId === x &&
-              l.assignment.teacherId === fx.teacherId && l.length === 1,
-          );
-          const mathBs = lessons.filter(
-            (l) =>
-              l.assignment.classGroupId === y &&
-              l.assignment.teacherId === fx.teacherId && l.length === 1,
-          );
-          for (const mathA of mathAs) {
-            for (const mathB of mathBs) {
-              if (mathA.dayIndex === mathB.dayIndex && mathA.periodIndex === mathB.periodIndex) continue;
-              // mathB lands on mathA's slot: free of OTHER class-Y lessons
-              if (busyByClass(y, mathA.dayIndex, mathA.periodIndex, [mathA.id, mathB.id])) continue;
-              // mathA lands on mathB's slot: free of OTHER class-X lessons
-              if (busyByClass(x, mathB.dayIndex, mathB.periodIndex, [mathA.id, mathB.id])) continue;
-              plan = { x, y, mathA, mathB };
-              break outer;
-            }
-          }
-        }
-      }
-      expect(plan).not.toBeNull();
-
-      const edited = lessons.map((l) => {
-        if (l.id === plan!.mathA.id) {
-          return {
-            ...l,
-            dayIndex: plan!.mathB.dayIndex,
-            periodIndex: plan!.mathB.periodIndex,
-          };
-        }
-        if (l.id === plan!.mathB.id) {
-          return {
-            ...l,
-            dayIndex: plan!.mathA.dayIndex,
-            periodIndex: plan!.mathA.periodIndex,
-          };
-        }
-        return l;
-      });
+      // step 2: preserve full coverage in both classes. Two independent
+      // within-class swaps move T01 away from class A's published slot and
+      // move class B's T01 lesson into that slot in the draft.
+      const plan = findCrossVersionEdit(lessons, fx.classA, fx.classB, fx.teacherId);
+      const edited = plan.edited;
       res = await saveLessons(draftId, edited);
       expect(res.status).toBe(200);
       res = await validateRoute.POST(
@@ -467,12 +436,11 @@ describe("Phase G — versioning & publishing", () => {
       );
       expect(res.status).toBe(200);
 
-      // step 3: publishing ONLY class Y collides with class X's published
-      // state (the same teacher T01 occupies mathA's original slot in both)
-      // → refused, nothing published
+      // step 3: publishing ONLY class B collides with class A's published
+      // state: T01 now occupies class A's original slot in both versions.
       res = await publishRoute.POST(
         apiReq(`/api/timetables/${draftId}/publish`, "POST", {
-          token: fx.adminToken, body: { mode: "CLASSES", ids: [plan!.y] },
+          token: fx.adminToken, body: { mode: "CLASSES", ids: [fx.classB] },
         }),
         { params: Promise.resolve({ id: draftId }) },
       );
@@ -483,7 +451,7 @@ describe("Phase G — versioning & publishing", () => {
       const yPublished = await db.timetable.findMany({
         where: {
           academicYearId: fx.yearId, status: "PUBLISHED",
-          scope: "CLASS", classGroupId: plan!.y,
+          scope: "CLASS", classGroupId: fx.classB,
         },
       });
       expect(yPublished.length).toBe(0);
@@ -495,39 +463,13 @@ describe("Phase G — versioning & publishing", () => {
     { timeout: 120_000 },
     async () => {
       const draftId = fx.newDraftId!;
-      // guarantee a content difference with ONE legal move of a single-period
-      // lesson to a slot free for its class and teacher
-      const lessons = await loadLessons(draftId);
-      const teachingPeriods = (await db.period.findMany({
-        where: { academicYearId: fx.yearId, kind: "TEACHING" },
-      })).map((p) => p.orderIndex).filter((o) => o !== 8);
-      const busy = (classId: string, teacherId: string, d: number, o: number, exclude: string) =>
-        lessons.some(
-          (l) =>
-            l.id !== exclude &&
-            (l.assignment.classGroupId === classId || l.assignment.teacherId === teacherId) &&
-            l.dayIndex === d && o >= l.periodIndex && o < l.periodIndex + l.length,
-        );
-      let moved: { id: string; dayIndex: number; periodIndex: number } | null = null;
-      outer: for (const victim of lessons.filter((l) => l.length === 1)) {
-        for (const d of [0, 1, 2, 3, 4]) {
-          for (const o of teachingPeriods) {
-            if (d === victim.dayIndex && o === victim.periodIndex) continue;
-            if (!busy(victim.assignment.classGroupId, victim.assignment.teacherId, d, o, victim.id)) {
-              moved = { id: victim.id, dayIndex: d, periodIndex: o };
-              break outer;
-            }
-          }
-        }
-      }
-      expect(moved).not.toBeNull();
+      // Keep full class coverage: exchange two occurrences of the same
+      // assignment so both original slots remain occupied and valid.
+      const { a, b } = pickSameAssignmentSwap(lessons);
+      const edited = swapPositions(lessons, a, b);
       const saveRes = await saveLessons(
         draftId,
-        lessons.map((l) =>
-          l.id === moved!.id
-            ? { ...l, dayIndex: moved!.dayIndex, periodIndex: moved!.periodIndex }
-            : l,
-        ),
+        edited,
       );
       expect(saveRes.status).toBe(200);
 
