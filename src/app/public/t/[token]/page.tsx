@@ -11,7 +11,7 @@ import { LOCALE_COOKIE, isLocale, type Locale, t } from "@/lib/i18n/dictionaries
 import { db } from "@/lib/db";
 import { resolvePublicTimetable } from "@/lib/public/links";
 import { WEEKDAY_NAMES_AR, WEEKDAY_NAMES_EN } from "@/lib/weekdays";
-import { clientIpFromXff, isRateLimited, recordRateFailure, sweepRateMap } from "@/lib/rate-limit";
+import { clientIpFromXff, consumeRateLimit } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -28,15 +28,13 @@ export default async function PublicTimetablePage({
   const windows = (globalThis as { __publicLinkWindows?: Map<string, { count: number; windowStart: number }> });
   windows.__publicLinkWindows ??= new Map();
   const opts = { windowMs: 60_000, max: 30 };
-  if (isRateLimited(windows.__publicLinkWindows, ip, opts)) {
+  if (!consumeRateLimit(windows.__publicLinkWindows, ip, opts)) {
     return (
       <main className="min-h-screen flex items-center justify-center p-6">
         <p className="text-muted-foreground"> Too many requests — حاول لاحقًا</p>
       </main>
     );
   }
-  recordRateFailure(windows.__publicLinkWindows, ip, opts);
-  sweepRateMap(windows.__publicLinkWindows, opts);
 
   const store = await cookies();
   const raw = store.get(LOCALE_COOKIE)?.value;
