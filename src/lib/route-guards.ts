@@ -86,7 +86,8 @@ export function assertSameOrigin(req: NextRequest): NextResponse | null {
   // it — fall back to the request URL's authority.
   const host = req.headers.get("host") ?? new URL(req.url).host;
   try {
-    if (host && new URL(origin).host === host) return null;
+    const requestOrigin = originKey(`${new URL(req.url).protocol}//${host}`);
+    if (host && requestOrigin !== null && originKey(origin) === requestOrigin) return null;
   } catch {
     // malformed Origin falls through to rejection
   }
