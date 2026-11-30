@@ -38,6 +38,7 @@ class TestSolveHappyPath(unittest.TestCase):
         self.assertEqual(result["meta"]["workers"], 8)
         self.assertEqual(result["meta"]["seed"], 1)
         self.assertIn("ortoolsVersion", result["meta"])
+        self.assertIn("feasibility", result["meta"]["phaseStatuses"])
         self.assertIn("L2_total", result["meta"]["phaseStatuses"])
 
     def test_rooms_follow_required_mode(self):
