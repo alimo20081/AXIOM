@@ -10,6 +10,7 @@ import { createSession, revokeSession, SESSION_COOKIE } from "@/lib/auth/session
 import * as solverRunsRoute from "@/app/api/solver/runs/route";
 import * as ttDetailRoute from "@/app/api/timetables/[id]/route";
 import * as lessonsRoute from "@/app/api/timetables/[id]/lessons/route";
+import * as previewRoute from "@/app/api/timetables/[id]/preview/route";
 import * as validateRoute from "@/app/api/timetables/[id]/validate/route";
 import * as publishRoute from "@/app/api/timetables/[id]/publish/route";
 import * as restoreRoute from "@/app/api/timetables/[id]/restore/route";
@@ -172,128 +173,66 @@ async function saveLessons(id: string, lessons: LessonOut[]) {
 }
 
 
-async function loadLessons(id: string): Promise<LessonOut[]> {
-  const res = await ttDetailRoute.GET(
-    apiReq(`/api/timetables/${id}`, "GET", { token: fx.adminToken }),
-    { params: Promise.resolve({ id }) },
-  );
-  expect(res.status).toBe(200);
-  const payload = await res.json();
-  return payload.timetable.lessons as LessonOut[];
-}
-
-async function saveLessons(id: string, lessons: LessonOut[]) {
-  const res = await lessonsRoute.PUT(
-    apiReq(`/api/timetables/${id}/lessons`, "PUT", {
-      token: fx.adminToken,
-      body: {
-        lessons: lessons.map((l) => ({
-          id: l.id, assignmentId: l.assignmentId, dayIndex: l.dayIndex,
-          periodIndex: l.periodIndex, length: l.length, roomId: l.roomId,
-          isLocked: l.isLocked,
-        })),
-        baseChecksum: (await db.timetable.findUniqueOrThrow({ where: { id } })).checksum,
-      },
-    }),
-    { params: Promise.resolve({ id }) },
-  );
-  return res;
-}
-
-
-/** A full-coverage timetable has no empty class slots. Keep edits within
- * each class by swapping two lesson positions, then verify every hard
- * collision dimension against the complete resulting timetable. */
-function swapPositions(
+/** Find a strictly valid in-class swap without relying on empty periods.
+ * The class keeps both occupied slots, the room stays fixed, and each
+ * teacher must be free at the opposite slot. The preview API verifies all
+ * remaining hard and strict scheduling rules before the test accepts it. */
+async function findValidLessonSwap(
+  timetableId: string,
   lessons: LessonOut[],
-  a: LessonOut,
-  b: LessonOut,
-): LessonOut[] {
-  return lessons.map((l) => {
-    if (l.id === a.id) return { ...l, dayIndex: b.dayIndex, periodIndex: b.periodIndex };
-    if (l.id === b.id) return { ...l, dayIndex: a.dayIndex, periodIndex: a.periodIndex };
-    return l;
-  });
-}
+): Promise<{ a: LessonOut; b: LessonOut; swapped: LessonOut[] }> {
+  const teacherBusy = (teacherId: string, day: number, period: number, exceptId: string) =>
+    lessons.some(
+      (l) =>
+        l.id !== exceptId &&
+        l.assignment.teacherId === teacherId &&
+        l.dayIndex === day &&
+        period >= l.periodIndex &&
+        period < l.periodIndex + l.length,
+    );
 
-function hasNoScheduleCollisions(lessons: LessonOut[]): boolean {
   for (let i = 0; i < lessons.length; i++) {
     const a = lessons[i];
+    if (a.length !== 1 || a.isLocked) continue;
     for (let j = i + 1; j < lessons.length; j++) {
       const b = lessons[j];
-      if (a.dayIndex !== b.dayIndex) continue;
-      const overlaps =
-        a.periodIndex < b.periodIndex + b.length &&
-        b.periodIndex < a.periodIndex + a.length;
-      if (!overlaps) continue;
-      if (a.assignment.classGroupId === b.assignment.classGroupId) return false;
-      if (a.assignment.teacherId === b.assignment.teacherId) return false;
-      if (a.roomId && a.roomId === b.roomId) return false;
-    }
-  }
-  return true;
-}
+      if (
+        b.length !== 1 || b.isLocked ||
+        a.assignmentId === b.assignmentId ||
+        a.assignment.classGroupId !== b.assignment.classGroupId ||
+        a.assignment.teacherId === b.assignment.teacherId ||
+        a.roomId !== b.roomId ||
+        (a.dayIndex === b.dayIndex && a.periodIndex === b.periodIndex)
+      ) continue;
+      if (
+        teacherBusy(a.assignment.teacherId, b.dayIndex, b.periodIndex, a.id) ||
+        teacherBusy(b.assignment.teacherId, a.dayIndex, a.periodIndex, b.id)
+      ) continue;
 
-/** Prefer swapping two occurrences of the same assignment. This preserves
- * class, teacher, room, and assignment-specific slot eligibility exactly. */
-function pickSameAssignmentSwap(lessons: LessonOut[]): { a: LessonOut; b: LessonOut } {
-  const singles = lessons.filter((l) => l.length === 1 && !l.isLocked);
-  for (let i = 0; i < singles.length; i++) {
-    for (let j = i + 1; j < singles.length; j++) {
-      const a = singles[i];
-      const b = singles[j];
-      if (a.assignmentId !== b.assignmentId || a.roomId !== b.roomId) continue;
-      if (a.dayIndex === b.dayIndex && a.periodIndex === b.periodIndex) continue;
-      return { a, b };
-    }
-  }
-  throw new Error("no same-assignment single-period pair available for a legal timetable swap");
-}
-
-/** Create two within-class swaps. The T01 lesson in class B lands on the
- * original T01 slot in class A, while the class-A T01 lesson moves away.
- * Each class stays fully occupied, and the whole draft remains collision-free.
- * Publishing class B alone must then conflict with the already-published
- * original class-A version. */
-function findCrossVersionEdit(
-  lessons: LessonOut[],
-  classA: string,
-  classB: string,
-  teacherId: string,
-): { edited: LessonOut[]; classALesson: LessonOut; classBLesson: LessonOut } {
-  const aLessons = lessons.filter(
-    (l) => l.assignment.classGroupId === classA &&
-      l.assignment.teacherId === teacherId && l.length === 1 && !l.isLocked,
-  );
-  const bLessons = lessons.filter(
-    (l) => l.assignment.classGroupId === classB &&
-      l.assignment.teacherId === teacherId && l.length === 1 && !l.isLocked,
-  );
-
-  for (const a of aLessons) {
-    for (const c of bLessons) {
-      if (a.dayIndex === c.dayIndex && a.periodIndex === c.periodIndex) continue;
-      const b = lessons.find((l) =>
-        l.assignment.classGroupId === classA && l.id !== a.id &&
-        l.length === 1 && !l.isLocked &&
-        l.dayIndex === c.dayIndex && l.periodIndex === c.periodIndex,
+      const swapped = lessons.map((l) => {
+        if (l.id === a.id) return { ...l, dayIndex: b.dayIndex, periodIndex: b.periodIndex };
+        if (l.id === b.id) return { ...l, dayIndex: a.dayIndex, periodIndex: a.periodIndex };
+        return l;
+      });
+      const preview = await previewRoute.POST(
+        apiReq(`/api/timetables/${timetableId}/preview`, "POST", {
+          token: fx.adminToken,
+          body: {
+            lessons: swapped.map((l) => ({
+              id: l.id, assignmentId: l.assignmentId, dayIndex: l.dayIndex,
+              periodIndex: l.periodIndex, length: l.length, roomId: l.roomId,
+              isLocked: l.isLocked,
+            })),
+          },
+        }),
+        { params: Promise.resolve({ id: timetableId }) },
       );
-      const d = lessons.find((l) =>
-        l.assignment.classGroupId === classB && l.id !== c.id &&
-        l.length === 1 && !l.isLocked &&
-        l.dayIndex === a.dayIndex && l.periodIndex === a.periodIndex,
-      );
-      if (!b || !d || b.assignment.teacherId === teacherId || d.assignment.teacherId === teacherId) {
-        continue;
-      }
-
-      const edited = swapPositions(swapPositions(lessons, a, b), c, d);
-      if (hasNoScheduleCollisions(edited)) {
-        return { edited, classALesson: a, classBLesson: c };
-      }
+      if (preview.status !== 200) continue;
+      const { verdict } = await preview.json();
+      if (verdict.structuralPassed && verdict.strictPassed) return { a, b, swapped };
     }
   }
-  throw new Error("no collision-free two-class swap can create the cross-version teacher conflict");
+  throw new Error("No strictly valid in-class lesson swap was found in the generated timetable");
 }
 
 describe("Phase G — versioning & publishing", () => {
@@ -395,20 +334,10 @@ describe("Phase G — versioning & publishing", () => {
     "cross-version integrity: publishing a class conflicting with another class's published state is refused",
     { timeout: 120_000 },
     async () => {
-      // Scenario (robust to draft density):
-      //  1. publish class 4/1 AS-RESTORED (identical to the school-published
-      //     state → no conflict);
-      //  2. edit the draft: move classA's T01 math lesson AWAY from its
-      //     published slot (slotA) and move classB's T01 math lesson ONTO
-      //     slotA — internally valid (T01 is the only occupant of slotA and
-      //     leaves it), but publishing ONLY classB would put T01 in two
-      //     places at once vs classA's published state;
-      //  3. publish classB → 409 PUBLISH_CONFLICT, nothing published.
       const draftId = fx.newDraftId!;
       const lessons = await loadLessons(draftId);
 
-      // step 1: validate the as-restored draft (a faithful copy of the
-      // published school version → strict passes), then publish classA
+      // Publish class A from the untouched, fully valid restored version.
       let res = await validateRoute.POST(
         apiReq(`/api/timetables/${draftId}/validate`, "POST", { token: fx.adminToken }),
         { params: Promise.resolve({ id: draftId }) },
@@ -421,23 +350,41 @@ describe("Phase G — versioning & publishing", () => {
         { params: Promise.resolve({ id: draftId }) },
       );
       expect(res.status).toBe(200);
-      fx.ttIds.push((await res.json()).publishedIds[0]);
+      const publishedAId = (await res.json()).publishedIds[0];
+      fx.ttIds.push(publishedAId);
 
-      // step 2: preserve full coverage in both classes. Two independent
-      // within-class swaps move T01 away from class A's published slot and
-      // move class B's T01 lesson into that slot in the draft.
-      const plan = findCrossVersionEdit(lessons, fx.classA, fx.classB, fx.teacherId);
-      const edited = plan.edited;
-      res = await saveLessons(draftId, edited);
-      expect(res.status).toBe(200);
-      res = await validateRoute.POST(
-        apiReq(`/api/timetables/${draftId}/validate`, "POST", { token: fx.adminToken }),
-        { params: Promise.resolve({ id: draftId }) },
-      );
-      expect(res.status).toBe(200);
+      // TimetableLesson.teacherId is a historical snapshot and can differ
+      // from the current assignment after a teacher reassignment. Seed that
+      // historical state at a slot occupied by another teacher in class B.
+      // The current draft remains strictly valid and fully covered.
+      const pair = lessons
+        .filter((a) => a.assignment.classGroupId === fx.classA)
+        .flatMap((a) =>
+          lessons
+            .filter(
+              (b) =>
+                b.assignment.classGroupId === fx.classB &&
+                b.dayIndex === a.dayIndex &&
+                b.periodIndex === a.periodIndex &&
+                b.assignment.teacherId !== a.assignment.teacherId,
+            )
+            .map((b) => ({ a, b })),
+        )[0];
+      expect(pair).toBeDefined();
 
-      // step 3: publishing ONLY class B collides with class A's published
-      // state: T01 now occupies class A's original slot in both versions.
+      const publishedALesson = await db.timetableLesson.findFirstOrThrow({
+        where: {
+          timetableId: publishedAId,
+          assignmentId: pair!.a.assignmentId,
+          dayIndex: pair!.a.dayIndex,
+          periodIndex: pair!.a.periodIndex,
+        },
+      });
+      await db.timetableLesson.update({
+        where: { id: publishedALesson.id },
+        data: { teacherId: pair!.b.assignment.teacherId },
+      });
+
       res = await publishRoute.POST(
         apiReq(`/api/timetables/${draftId}/publish`, "POST", {
           token: fx.adminToken, body: { mode: "CLASSES", ids: [fx.classB] },
@@ -448,30 +395,24 @@ describe("Phase G — versioning & publishing", () => {
       const payload = await res.json();
       expect(payload.error.code).toBe("PUBLISH_CONFLICT");
       expect(payload.error.conflicts.length).toBeGreaterThan(0);
-      const yPublished = await db.timetable.findMany({
+      const bPublished = await db.timetable.findMany({
         where: {
           academicYearId: fx.yearId, status: "PUBLISHED",
           scope: "CLASS", classGroupId: fx.classB,
         },
       });
-      expect(yPublished.length).toBe(0);
+      expect(bPublished.length).toBe(0);
     },
   );
 
   test(
-    "compare: structural diff between two versions",
+    "compare: structural diff between two versions after a valid full-coverage swap",
     { timeout: 120_000 },
     async () => {
       const draftId = fx.newDraftId!;
       const lessons = await loadLessons(draftId);
-      // Keep full class coverage: exchange two occurrences of the same
-      // assignment so both original slots remain occupied and valid.
-      const { a, b } = pickSameAssignmentSwap(lessons);
-      const edited = swapPositions(lessons, a, b);
-      const saveRes = await saveLessons(
-        draftId,
-        edited,
-      );
+      const swap = await findValidLessonSwap(draftId, lessons);
+      const saveRes = await saveLessons(draftId, swap.swapped);
       expect(saveRes.status).toBe(200);
 
       const res = await compareRoute.GET(
@@ -483,9 +424,7 @@ describe("Phase G — versioning & publishing", () => {
       expect(res.status).toBe(200);
       const data = await res.json();
       expect(data.diff).toBeTruthy();
-      // at least the one move this test made (earlier tests in the suite
-      // also edited this draft); nothing added or removed, rest unchanged
-      expect(data.diff.moved.length).toBeGreaterThanOrEqual(1);
+      expect(data.diff.moved.length).toBeGreaterThanOrEqual(2);
       expect(data.diff.added.length).toBe(0);
       expect(data.diff.removed.length).toBe(0);
       expect(data.diff.unchanged).toBeGreaterThan(0);
