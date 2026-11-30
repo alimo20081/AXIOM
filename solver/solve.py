@@ -109,6 +109,64 @@ def _component_values(sm: "SchedulingModel", solver) -> dict:
     return out
 
 
+def _extract_placements(sm: "SchedulingModel", solver) -> list[Placement]:
+    placements: list[Placement] = []
+    for slot in sm.slots:
+        for key, var in slot.vars.items():
+            if solver.value(var):
+                day, period, length, room_id = sm._parse_key(key)
+                placements.append(
+                    Placement(
+                        assignmentId=slot.assignment_id,
+                        dayIndex=day,
+                        periodIndex=period,
+                        length=length,
+                        roomId=room_id,
+                    )
+                )
+                break
+    placements.sort(key=lambda p: (p.assignmentId, p.dayIndex, p.periodIndex))
+    return placements
+
+
+def _feasible_fallback_result(
+    ds: Dataset,
+    options: Options,
+    t0: float,
+    placements: list[Placement],
+    phase_statuses: dict[str, str],
+    warnings,
+    limits: dict,
+    hinted: int,
+) -> dict:
+    """Return a validated feasibility incumbent when optimization times out."""
+    report = validator.validate(ds, placements)
+    if not report.passed:
+        return _unknown_result(
+            phase_statuses, options, t0,
+            "FEASIBLE_INCUMBENT_FAILED_VALIDATION", warnings, limits,
+        )
+
+    phase_statuses["optimization"] = "STOPPED_AFTER_FEASIBLE_SCHEDULE"
+    objective = {
+        "fairnessM": None,
+        "fairnessScale": None,
+        "totalPenalty": None,
+        "phaseStatuses": phase_statuses,
+        "prefPenaltyByTeacher": None,
+        "penaltyComponents": None,
+    }
+    return {
+        "status": "FEASIBLE",
+        "placements": [p.to_json() for p in placements],
+        "validation": report.to_json(),
+        "objective": objective,
+        "explanation": None,
+        "datasetWarnings": [w.to_json() for w in warnings],
+        "meta": _meta(options, t0, "FEASIBLE_INCUMBENT", phase_statuses, hinted, limits),
+    }
+
+
 def solve(ds: Dataset, options: Options) -> dict:
     t0 = time.perf_counter()
 
@@ -185,7 +243,7 @@ def solve(ds: Dataset, options: Options) -> dict:
     # feasible schedule without an objective, then feed that complete schedule
     # back as a hint to the lexicographic optimization phases.
     budget = options.maxTimeSeconds
-    feasibility_limit = min(8.0, max(0.1, budget * 0.2))
+    feasibility_limit = min(10.0, max(0.1, budget * 0.35))
     phase_statuses: dict[str, str] = {}
     limits = {"feasibility_limit_s": feasibility_limit}
 
@@ -200,7 +258,9 @@ def solve(ds: Dataset, options: Options) -> dict:
     if feasibility_status == cp_model.INFEASIBLE:
         return _infeasible_result(ds, options, t0, phase_statuses, warnings, limits)
 
+    feasibility_placements: list[Placement] | None = None
     if feasibility_status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        feasibility_placements = _extract_placements(sm, feasibility_solver)
         # Replace partial user hints with the complete feasible assignment.
         # The user hints were already considered by the feasibility solve.
         sm.model.ClearHints()
@@ -252,8 +312,12 @@ def solve(ds: Dataset, options: Options) -> dict:
             status2 = solver.solve(sm.model)
             phase_statuses["L2_total"] = solver.StatusName(status2)
             if status2 == cp_model.INFEASIBLE:
+                if feasibility_placements is not None:
+                    return _feasible_fallback_result(ds, options, t0, feasibility_placements, phase_statuses, warnings, limits, hinted)
                 return _infeasible_result(ds, options, t0, phase_statuses, warnings, limits)
             if status2 not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+                if feasibility_placements is not None:
+                    return _feasible_fallback_result(ds, options, t0, feasibility_placements, phase_statuses, warnings, limits, hinted)
                 return _unknown_result(phase_statuses, options, t0, solver.StatusName(status2), warnings, limits)
         else:
             # per-teacher normalized penalties: pref_t * (SCALE // n_t), all EXACT
@@ -270,6 +334,8 @@ def solve(ds: Dataset, options: Options) -> dict:
             status1 = solver.solve(sm.model)
             phase_statuses["L1_fairness"] = solver.StatusName(status1)
             if status1 == cp_model.INFEASIBLE:
+                if feasibility_placements is not None:
+                    return _feasible_fallback_result(ds, options, t0, feasibility_placements, phase_statuses, warnings, limits, hinted)
                 return _infeasible_result(ds, options, t0, phase_statuses, warnings, limits)
             if status1 == cp_model.UNKNOWN:
                 # L1 could not even find a feasible solution in its slice (the
@@ -295,6 +361,8 @@ def solve(ds: Dataset, options: Options) -> dict:
             phase_statuses["L2_total"] = solver.StatusName(status2)
             if status2 not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
                 if m_star is None:
+                    if feasibility_placements is not None:
+                        return _feasible_fallback_result(ds, options, t0, feasibility_placements, phase_statuses, warnings, limits, hinted)
                     return _unknown_result(phase_statuses, options, t0, solver.StatusName(status2), warnings, limits)
                 # L1's solution was feasible; keep it (record the anomaly honestly)
                 phase_statuses["L2_total"] = f"{solver.StatusName(status2)} (kept L1 solution)"
@@ -305,6 +373,8 @@ def solve(ds: Dataset, options: Options) -> dict:
                 status1b = solver.solve(sm.model)
                 phase_statuses["L1_fairness_retry"] = solver.StatusName(status1b)
                 if status1b not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+                    if feasibility_placements is not None:
+                        return _feasible_fallback_result(ds, options, t0, feasibility_placements, phase_statuses, warnings, limits, hinted)
                     return _unknown_result(phase_statuses, options, t0, "L1_RETRY_FAILED", warnings, limits)
     else:
         sm.model.Minimize(total)
@@ -314,34 +384,19 @@ def solve(ds: Dataset, options: Options) -> dict:
         status2 = solver.solve(sm.model)
         phase_statuses["L2_total"] = solver.StatusName(status2)
         if status2 == cp_model.INFEASIBLE:
+            if feasibility_placements is not None:
+                return _feasible_fallback_result(ds, options, t0, feasibility_placements, phase_statuses, warnings, limits, hinted)
             return _infeasible_result(ds, options, t0, phase_statuses, warnings, limits)
         if status2 not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            if feasibility_placements is not None:
+                return _feasible_fallback_result(ds, options, t0, feasibility_placements, phase_statuses, warnings, limits, hinted)
             return _unknown_result(phase_statuses, options, t0, solver.StatusName(status2), warnings, limits)
 
     if hint_issues:
         phase_statuses["hint_validation"] = "; ".join(hint_issues)
 
     # ── extract placements ─────────────────────────────────────────────────
-    placements: list[Placement] = []
-    for slot in sm.slots:
-        chosen = None
-        for key_str, var in slot.vars.items():
-            if solver.value(var):
-                chosen = key_str
-                break
-        if chosen is None:
-            continue  # EMPTY slot
-        d, s, L, r = sm._parse_key(chosen)
-        placements.append(
-            Placement(
-                assignmentId=slot.assignment_id,
-                dayIndex=d,
-                periodIndex=s,
-                length=L,
-                roomId=r,
-            )
-        )
-    placements.sort(key=lambda p: (p.assignmentId, p.dayIndex, p.periodIndex))
+    placements = _extract_placements(sm, solver)
 
     # ── E3 gate: independent validation BEFORE reporting success ──────────
     report = validator.validate(ds, placements)
