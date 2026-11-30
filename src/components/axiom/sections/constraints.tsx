@@ -32,8 +32,19 @@ const EMPTY_PARAMS: ParamsForm = { maxLessons: "", minLessons: "", maxPeriods: "
 const EMPTY_EXCEPTION_TARGETS: ExceptionTargets = { teacherIds: [], classIds: [], gradeIds: [], subjectIds: [], roomIds: [] };
 
 function parseParamsForm(type: string, json: string): ParamsForm {
-  const root = JSON.parse(json || "{}") as Record<string, unknown>;
-  const p = type === "OTHER" && root.params && typeof root.params === "object" ? root.params as Record<string, unknown> : root;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json || "{}");
+  } catch {
+    return EMPTY_PARAMS;
+  }
+  const root = parsed && typeof parsed === "object" && !Array.isArray(parsed)
+    ? parsed as Record<string, unknown>
+    : {};
+  const nested = root.params;
+  const p = type === "OTHER" && nested && typeof nested === "object" && !Array.isArray(nested)
+    ? nested as Record<string, unknown>
+    : root;
   const str = (key: string) => p[key] == null ? "" : String(p[key]);
   return {
     maxLessons: str("maxLessons"), minLessons: str("minLessons"), maxPeriods: str("maxPeriods"),
