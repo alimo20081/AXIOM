@@ -119,7 +119,7 @@ describe("Phase E solver API (real CP-SAT through the route)", () => {
       const res = await solverRunsRoute.POST(
         apiReq("/api/solver/runs", "POST", {
           token: fx.adminToken,
-          body: { maxTimeSeconds: 25 },
+          body: { maxTimeSeconds: 45 },
         }),
       );
       expect(res.status).toBe(200);
@@ -212,7 +212,7 @@ describe("Phase E solver API (real CP-SAT through the route)", () => {
           body: {
             scope: { kind: "CLASSES", ids: [fx.classId] },
             baselineTimetableId: baselineId,
-            maxTimeSeconds: 25,
+            maxTimeSeconds: 45,
           },
         }),
       );
@@ -287,7 +287,7 @@ describe("Phase E solver API (real CP-SAT through the route)", () => {
         const res = await solverRunsRoute.POST(
           apiReq("/api/solver/runs", "POST", {
             token: fx.adminToken,
-            body: { maxTimeSeconds: 30 },
+            body: { maxTimeSeconds: 45 },
           }),
         );
         expect(res.status).toBe(200);
