@@ -56,13 +56,23 @@ def run_diagnostics(ds: Dataset) -> tuple[list[Diagnostic], list[Diagnostic]]:
         for a in ds.assignments:
             load_by_class[a.classId] = load_by_class.get(a.classId, 0) + a.weeklyPeriods
             load_by_teacher[a.teacherId] = load_by_teacher.get(a.teacherId, 0) + a.weeklyPeriods
-        for cid, load in load_by_class.items():
+        class_ids = [c.id for c in ds.classes] if ds.requireFullCoverage else list(load_by_class)
+        for cid in class_ids:
+            load = load_by_class.get(cid, 0)
+            cls = ds.class_by_id.get(cid)
             if load > slots_per_week:
-                cls = ds.class_by_id.get(cid)
                 errors.append(Diagnostic(
                     "CLASS_WEEKLY_OVERLOAD",
                     f"Class {cls.code if cls else cid} requires {load} weekly teaching "
                     f"periods but only {slots_per_week} exist "
+                    f"({len(ds.schoolDays)} days × {slots_per_day} teaching periods)",
+                    [cid],
+                ))
+            elif ds.requireFullCoverage and load < slots_per_week:
+                errors.append(Diagnostic(
+                    "CLASS_WEEKLY_UNDERLOAD",
+                    f"Class {cls.code if cls else cid} has only {load} assigned weekly teaching "
+                    f"periods but requires exactly {slots_per_week} to fill every teaching slot "
                     f"({len(ds.schoolDays)} days × {slots_per_day} teaching periods)",
                     [cid],
                 ))
