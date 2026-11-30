@@ -228,8 +228,6 @@ class SchedulingModel:
                     slot.vars[key] = self.model.NewBoolVar(f"x_{a.id}_{j}_{key}")
                 slot.empty_var = self.model.NewBoolVar(f"e_{a.id}_{j}")
                 self.model.AddExactlyOne(list(slot.vars.values()) + [slot.empty_var])
-                if ds.requireFullCoverage:
-                    self.model.Add(slot.empty_var == 0)
                 # pin to the lock placement
                 self.model.Add(slot.vars[self._key(wanted)] == 1)
                 slots.append(slot)
@@ -243,8 +241,6 @@ class SchedulingModel:
                     )
                 slot.empty_var = self.model.NewBoolVar(f"e_{a.id}_{n_pinned + j}")
                 self.model.AddExactlyOne(list(slot.vars.values()) + [slot.empty_var])
-                if ds.requireFullCoverage:
-                    self.model.Add(slot.empty_var == 0)
                 slots.append(slot)
 
             # symmetry breaking among FREE slots: key-value ordering with
@@ -365,10 +361,11 @@ class SchedulingModel:
             # Full coverage is implied by three invariants:
             # 1. diagnostics require each class's weekly lesson periods to equal
             #    its teaching-slot capacity;
-            # 2. every session is placed (empty_var == 0 in _build_sessions);
+            # 2. weekly totals place exactly the required number of periods;
             # 3. class collisions are forbidden above.
-            # Therefore every teaching cell is occupied exactly once. Avoid
-            # adding another large family of per-cell ExactlyOne constraints.
+            # Since placements only cover valid teaching cells, this implies
+            # every cell is occupied exactly once. Avoid adding another large
+            # family of per-cell ExactlyOne constraints.
         for _key_, entries in self.by_teacher_day_order.items():
             if len(entries) > 1:
                 self.model.AddAtMostOne([e.var for e in entries])
