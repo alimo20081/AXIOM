@@ -357,15 +357,14 @@ class SchedulingModel:
         for _key_, entries in self.by_class_day_order.items():
             if len(entries) > 1:
                 self.model.AddAtMostOne([e.var for e in entries])
-        if self.ds.requireFullCoverage:
-            # Full coverage is implied by three invariants:
-            # 1. diagnostics require each class's weekly lesson periods to equal
-            #    its teaching-slot capacity;
-            # 2. weekly totals place exactly the required number of periods;
-            # 3. class collisions are forbidden above.
-            # Since placements only cover valid teaching cells, this implies
-            # every cell is occupied exactly once. Avoid adding another large
-            # family of per-cell ExactlyOne constraints.
+        # Full coverage is implied by three invariants:
+        # 1. diagnostics require each class's weekly lesson periods to equal
+        #    its teaching-slot capacity;
+        # 2. weekly totals place exactly the required number of periods;
+        # 3. class collisions are forbidden above.
+        # Since placements only cover valid teaching cells, this implies
+        # every cell is occupied exactly once. Avoid adding another large
+        # family of per-cell ExactlyOne constraints.
         for _key_, entries in self.by_teacher_day_order.items():
             if len(entries) > 1:
                 self.model.AddAtMostOne([e.var for e in entries])
