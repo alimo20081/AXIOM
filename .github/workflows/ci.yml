@@ -15,6 +15,64 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+
+  postgres-runtime:
+    name: PostgreSQL runtime and production build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: axiom
+          POSTGRES_USER: axiom
+          POSTGRES_PASSWORD: axiom
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U axiom -d axiom"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://axiom:axiom@localhost:5432/axiom?schema=public
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.4
+
+      - name: Install JavaScript dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Generate PostgreSQL Prisma client
+        run: bun run db:postgres:generate
+
+      - name: Validate PostgreSQL schema
+        run: bun run db:postgres:validate
+
+      - name: Apply PostgreSQL migrations
+        run: bun run db:postgres:deploy
+
+      - name: Seed isolated PostgreSQL database
+        env:
+          AXIOM_DEMO_SEED: "1"
+          AXIOM_SEED_PASSWORD_SYSADMIN: "ci-only-sysadmin-password"
+          AXIOM_SEED_PASSWORD_PRINCIPAL: "ci-only-principal-password"
+          AXIOM_SEED_PASSWORD_AHMED_T: "ci-only-ahmed-password"
+          AXIOM_SEED_PASSWORD_SARA_T: "ci-only-sara-password"
+        run: bun run db:seed
+
+      - name: Verify PostgreSQL models and complete demo loads
+        run: bun scripts/check-postgres-runtime.ts
+
+      - name: Build production application with PostgreSQL client
+        run: bun run build:postgres
+
   verify:
     name: Lint, test, and build
     runs-on: ubuntu-latest
