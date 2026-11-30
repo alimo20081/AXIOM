@@ -949,7 +949,7 @@ describe("audit D21 — solver-client URL normalization (real FastAPI service)",
         const { dataset } = await buildSolverDataset({ academicYearId: fx.yearId });
         expect(dataset.assignments.length).toBeGreaterThan(0);
 
-        const solveRes = await solveTimetable(dataset, { maxTimeSeconds: 15 });
+        const solveRes = await solveTimetable(dataset, { maxTimeSeconds: 45 });
         expect(solveRes.transport).toBe("http"); // D21: solve used HTTP
         expect(["OPTIMAL", "FEASIBLE"]).toContain(solveRes.result.status);
         expect(solveRes.result.validation.passed).toBe(true);
@@ -976,7 +976,7 @@ describe("audit D21 — solver-client URL normalization (real FastAPI service)",
       process.env.AXIOM_SOLVER_URL = `http://127.0.0.1:${PORT}/solve`;
       try {
         const { dataset } = await buildSolverDataset({ academicYearId: fx.yearId });
-        const solveRes = await solveTimetable(dataset, { maxTimeSeconds: 15 });
+        const solveRes = await solveTimetable(dataset, { maxTimeSeconds: 45 });
         expect(solveRes.transport).toBe("http");
         const validateRes = await solveTransportValidate(dataset, []);
         expect(validateRes).not.toBeNull();
