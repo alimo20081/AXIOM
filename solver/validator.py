@@ -179,6 +179,25 @@ def validate(ds: Dataset, placements: list[Placement]) -> ValidationReport:
     _collision_check(lambda p: ds.assignment_by_id[p.assignmentId].classId, "class")
     _collision_check(lambda p: ds.assignment_by_id[p.assignmentId].teacherId, "teacher")
 
+    if ds.requireFullCoverage:
+        occupied: set[tuple[str, int, int]] = set()
+        for p in placements:
+            a = ds.assignment_by_id.get(p.assignmentId)
+            if a is None or p.dayIndex not in school_days:
+                continue
+            for order in _covered(p.periodIndex, p.length):
+                if order in teaching_orders:
+                    occupied.add((a.classId, p.dayIndex, order))
+        for cls in ds.classes:
+            for day in sorted(school_days):
+                for order in sorted(teaching_orders):
+                    if (cls.id, day, order) not in occupied:
+                        rep.errors.append(Violation(
+                            "CLASS_EMPTY_SLOT",
+                            f"class {cls.code}: no lesson is assigned on day {day}, teaching period {order}",
+                            [cls.id],
+                        ))
+
     def _room_key(p: Placement):
         return p.roomId
 
