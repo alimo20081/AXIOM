@@ -37,6 +37,20 @@ export function isRateLimited(
   return rec.count >= opts.max;
 }
 
+/** Consume one allowed request. Returns false once the bucket is full. */
+export function consumeRateLimit(
+  windows: Map<string, RateWindow>,
+  key: string,
+  opts: RateOptions,
+  now: number = Date.now(),
+  maxEntries = 5000,
+): boolean {
+  if (isRateLimited(windows, key, opts, now)) return false;
+  recordRateFailure(windows, key, opts, now);
+  sweepRateMap(windows, opts, maxEntries, now);
+  return true;
+}
+
 /** Record one failure; starts a new window when the old one expired. */
 export function recordRateFailure(
   failures: Map<string, RateWindow>,
