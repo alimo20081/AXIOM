@@ -681,7 +681,19 @@ describe("Wave 3 Workflow B — public links, whitelist, QR", () => {
     expect(unchanged.token).toBe(link.token);
     expect(unchanged.expiresAt?.getTime()).toBeLessThan(Date.now());
 
-    await db.publicLink.update({ where: { classGroupId: fx.classId }, data: { expiresAt: null } });
+    // explicit regeneration must clear an elapsed expiry and mint a usable token
+    const expiredRegen = await publicLinkDetailRoute.PATCH(
+      apiReq(`/api/public-links/${fx.classId}`, "PATCH", { token: fx.adminToken, body: { classGroupId: fx.classId } }),
+      { params: Promise.resolve({ classGroupId: fx.classId }) },
+    );
+    expect(expiredRegen.status).toBe(200);
+    const expiredRegenData = await expiredRegen.json() as { link: { token: string } };
+    expect(expiredRegenData.link.token).not.toBe(link.token);
+    const reactivated = await db.publicLink.findUniqueOrThrow({ where: { classGroupId: fx.classId } });
+    expect(reactivated.expiresAt).toBeNull();
+    const { resolvePublicTimetable: resolveAfterExpiry } = await import("@/lib/public/links");
+    const activeAgain = await db.$transaction((tx) => resolveAfterExpiry(tx, expiredRegenData.link.token));
+    expect(activeAgain.state).toBe("AVAILABLE");
 
     const unauth = await qrRoute.GET(
       apiReq(`/api/public-links/${fx.classId}/qr`, "GET"),
