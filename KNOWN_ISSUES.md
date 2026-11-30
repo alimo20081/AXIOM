@@ -88,7 +88,7 @@ Newest first. Anything listed here is documented, not hidden.
     MITIGATED)** — measured: 25.6 s delivered; 30.7 s/45.9 s/62 s all
     returned 502 to the browser although the server completed and persisted
     each request. Synchronous solves are clamped to 20 s
-    (`AXIOM_SOLVE_TIME_CAP` + `effectiveSolveBudget` + UI budgets 10/15/20);
+    (`AXIOM_SOLVE_TIME_CAP` + `effectiveSolveBudget` + UI budgets 15/30/45);
     longer-running future endpoints (e.g. an async solve API) must either
     stay under the cutoff or be polled.
 18. **The demo box (3.9 GB RAM, no swap) can OOM-kill the dev server when
@@ -118,7 +118,7 @@ Newest first. Anything listed here is documented, not hidden.
   silently completed server-side. Fixes: deployment config moved to
   `.env.local`; `scripts/ensure-python-runtime.sh` hooked into the
   `dev` script; `effectiveSolveBudget` server-side clamping with
-  `AXIOM_SOLVE_TIME_CAP=20` + UI budgets 10/15/20; regression tests
+  `AXIOM_SOLVE_TIME_CAP=45` in CI + UI budgets 15/30/45; regression tests
   `tests/review/deployment-config.test.ts` + `tests/review/solve-budget.test.ts`.
   Verified live: 236/236 bun suite, 98/98 Python suite, lint 0 errors,
   prisma validate OK, production build OK, and the full three-role workflow
