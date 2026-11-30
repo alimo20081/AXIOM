@@ -349,13 +349,13 @@ async function main() {
       },
       {
         academicYearId: ay.id,
-        nameAr: "منع جدولة الحصص في الفترة الأخيرة للصفوف الأولى",
-        nameEn: "No last-period lessons for lower grades",
+        nameAr: "تفضيل تجنب الحصص في الفترة الأخيرة للصفوف الأولى",
+        nameEn: "Prefer avoiding last-period lessons for lower grades",
         scope: "GRADE", type: "FORBIDDEN_SLOT",
         // target carries DB IDS (Phase C canonical format — same shape the
         // write API validates); the earlier seed wrongly stored the LEVEL
         targetJson: JSON.stringify({ grades: [gradeIds[4]] }),
-        paramsJson: JSON.stringify({ periods: [8] }), isHard: true, active: true,
+        paramsJson: JSON.stringify({ periods: [8] }), isHard: false, weight: 4, active: true,
       },
       {
         academicYearId: ay.id,
