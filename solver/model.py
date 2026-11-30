@@ -357,6 +357,14 @@ class SchedulingModel:
         for _key_, entries in self.by_class_day_order.items():
             if len(entries) > 1:
                 self.model.AddAtMostOne([e.var for e in entries])
+        if self.ds.requireFullCoverage:
+            # Every teaching cell of every active class must contain exactly one lesson.
+            # Break periods are excluded by _teaching_orders.
+            for cls in self.ds.classes:
+                for day in self._school_days:
+                    for order in self._teaching_orders:
+                        entries = self.by_class_day_order.get((cls.id, day, order), [])
+                        self.model.AddExactlyOne([e.var for e in entries])
         for _key_, entries in self.by_teacher_day_order.items():
             if len(entries) > 1:
                 self.model.AddAtMostOne([e.var for e in entries])
