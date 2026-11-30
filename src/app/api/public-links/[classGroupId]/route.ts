@@ -29,13 +29,17 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
       include: { classGroup: { include: { grade: true } } },
     });
     if (!existing) throw Object.assign(new Error("not found"), { code: "NOT_FOUND" });
+    const now = new Date();
     const updated = await tx.publicLink.update({
       where: { id: existing.id },
       data: {
         token: newPublicLinkToken(),
         enabled: true,
         revokedAt: null,
-        lastRegeneratedAt: new Date(),
+        // A regeneration must actually reactivate an expired link. Preserve
+        // a future expiry, but discard an expiry that has already elapsed.
+        expiresAt: existing.expiresAt && existing.expiresAt <= now ? null : existing.expiresAt,
+        lastRegeneratedAt: now,
       },
       include: { classGroup: { include: { grade: true } } },
     });
