@@ -189,7 +189,7 @@ def solve(ds: Dataset, options: Options) -> dict:
 
     # ── build the real model ───────────────────────────────────────────────
     try:
-        sm = SchedulingModel(ds, options).build()
+        sm = SchedulingModel(ds, options).build(include_objectives=False)
     except Exception as exc:  # BuildError and any construction-time conflict
         return {
             "status": "ERROR",
@@ -257,6 +257,11 @@ def solve(ds: Dataset, options: Options) -> dict:
 
     if feasibility_status == cp_model.INFEASIBLE:
         return _infeasible_result(ds, options, t0, phase_statuses, warnings, limits)
+
+    # The first-solution phase intentionally used only hard scheduling
+    # constraints. Add soft-penalty auxiliaries now, after feasibility has
+    # been established (or the feasibility slice has expired).
+    sm.build_objectives()
 
     feasibility_placements: list[Placement] | None = None
     if feasibility_status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
