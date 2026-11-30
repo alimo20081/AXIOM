@@ -234,62 +234,33 @@ describe("Phase F — editor APIs (centralized mutation pipeline)", () => {
     { timeout: 120_000 },
     async () => {
       const lessons = await loadLessons(fx.draftId);
-      // pick a single-period lesson and move it to a slot where neither its
-      // class nor its teacher has anything (verified server-side anyway)
-      const assignments = await db.assignment.findMany({
-        where: { academicYearId: fx.yearId, status: "ACTIVE" },
-        include: { classGroup: true },
+      // A full-coverage timetable has no empty class slots. Swap two
+      // occurrences of the same assignment instead: class, teacher, room,
+      // and assignment constraints remain attached to the same valid slots.
+      const pair = lessons
+        .filter((l) => l.length === 1 && !l.isLocked)
+        .flatMap((a, i, all) =>
+          all.slice(i + 1)
+            .filter((b) =>
+              b.assignmentId === a.assignmentId &&
+              b.roomId === a.roomId &&
+              (a.dayIndex !== b.dayIndex || a.periodIndex !== b.periodIndex),
+            )
+            .map((b) => ({ a, b })),
+        )[0];
+      expect(pair).toBeDefined();
+      const { a, b } = pair!;
+      const swapped = lessons.map((l) => {
+        if (l.id === a.id) return { ...l, dayIndex: b.dayIndex, periodIndex: b.periodIndex };
+        if (l.id === b.id) return { ...l, dayIndex: a.dayIndex, periodIndex: a.periodIndex };
+        return l;
       });
-      const byAssignment = new Map(assignments.map((a) => [a.id, a]));
-      const periods = (await db.period.findMany({
-        where: { academicYearId: fx.yearId, kind: "TEACHING" },
-        orderBy: { orderIndex: "asc" },
-      })).map((p) => p.orderIndex)
-        // the seeded hard FORBIDDEN_SLOT ("no last-period lessons for lower
-        // grades") forbids period 8 for its grade — respect it in slot picks
-        .filter((o) => o !== 8);
-      const victim = lessons.find((l) => l.length === 1);
-      expect(victim).toBeDefined();
-      const victimAssignment = byAssignment.get(victim!.assignmentId)!;
 
-      const classBusy = (d: number, o: number) =>
-        lessons.some((l) => {
-          const a = byAssignment.get(l.assignmentId);
-          return a?.classGroupId === victimAssignment.classGroupId &&
-            l.dayIndex === d && o >= l.periodIndex && o < l.periodIndex + l.length;
-        });
-      const teacherBusy = (d: number, o: number) =>
-        lessons.some((l) => {
-          const a = byAssignment.get(l.assignmentId);
-          return a?.teacherId === victimAssignment.teacherId &&
-            l.dayIndex === d && o >= l.periodIndex && o < l.periodIndex + l.length;
-        });
-
-      let moved: { dayIndex: number; periodIndex: number } | null = null;
-      outer: for (const d of [0, 1, 2, 3, 4]) {
-        for (const o of periods) {
-          if (d === victim!.dayIndex && o === victim!.periodIndex) continue;
-          if (!classBusy(d, o) && !teacherBusy(d, o)) {
-            moved = { dayIndex: d, periodIndex: o };
-            break outer;
-          }
-        }
-      }
-      expect(moved).not.toBeNull();
-
-      const payloadLessons: LessonIn[] = lessons.map((l) =>
-        l.id === victim!.id
-          ? {
-              id: l.id, assignmentId: l.assignmentId, dayIndex: moved!.dayIndex,
-              periodIndex: moved!.periodIndex, length: l.length, roomId: l.roomId,
-              isLocked: l.isLocked,
-            }
-          : {
-              id: l.id, assignmentId: l.assignmentId, dayIndex: l.dayIndex,
-              periodIndex: l.periodIndex, length: l.length, roomId: l.roomId,
-              isLocked: l.isLocked,
-            },
-      );
+      const payloadLessons: LessonIn[] = swapped.map((l) => ({
+        id: l.id, assignmentId: l.assignmentId, dayIndex: l.dayIndex,
+        periodIndex: l.periodIndex, length: l.length, roomId: l.roomId,
+        isLocked: l.isLocked,
+      }));
       const res = await lessonsRoute.PUT(
         apiReq(`/api/timetables/${fx.draftId}/lessons`, "PUT", {
           token: fx.adminToken,
@@ -309,8 +280,8 @@ describe("Phase F — editor APIs (centralized mutation pipeline)", () => {
         where: { timetableId: fx.draftId },
       });
       expect(dbLessons.some((l) =>
-        l.id === victim!.id && l.dayIndex === moved!.dayIndex &&
-        l.periodIndex === moved!.periodIndex,
+        l.id === a.id && l.dayIndex === b.dayIndex &&
+        l.periodIndex === b.periodIndex,
       )).toBe(true);
 
       // generatedBy flips to MANUAL on a SOLVER draft
