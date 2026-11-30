@@ -44,6 +44,13 @@ function toPdfPage(grid: ExportGrid): Record<string, unknown> {
   };
 }
 
+function pythonCandidates(): string[] {
+  const candidates: string[] = [];
+  if (process.env.AXIOM_PYTHON) candidates.push(process.env.AXIOM_PYTHON);
+  candidates.push(join(ROOT, ".venv", "bin", "python"), "python3");
+  return [...new Set(candidates)];
+}
+
 let cachedPython: string | null | undefined;
 let probePromise: Promise<string | null> | null = null;
 
