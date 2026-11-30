@@ -119,7 +119,7 @@ jobs:
           cat > .env.local <<'EOF'
           AXIOM_TRUSTED_ORIGINS=https://preview-chat-bfc30c49-bfa9-4ce7-9696-ff99fbca2d4f.space-z.ai
           AXIOM_PUBLIC_BASE_URL=https://preview-chat-bfc30c49-bfa9-4ce7-9696-ff99fbca2d4f.space-z.ai
-          AXIOM_SOLVE_TIME_CAP=20
+          AXIOM_SOLVE_TIME_CAP=45
           EOF
 
       - name: Generate Prisma client
