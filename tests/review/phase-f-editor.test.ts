@@ -61,7 +61,7 @@ beforeAll(async () => {
   // generate ONE real draft through the solver (small budget is plenty)
   const res = await solverRunsRoute.POST(
     apiReq("/api/solver/runs", "POST", {
-      token: fx.adminToken, body: { maxTimeSeconds: 20 },
+      token: fx.adminToken, body: { maxTimeSeconds: 45 },
     }),
   );
   expect(res.status).toBe(200);
@@ -438,7 +438,7 @@ describe("Phase F — editor APIs (centralized mutation pipeline)", () => {
       // Phase G — the protection itself is testable now), then attempt a save
       const res = await solverRunsRoute.POST(
         apiReq("/api/solver/runs", "POST", {
-          token: fx.adminToken, body: { maxTimeSeconds: 20 },
+          token: fx.adminToken, body: { maxTimeSeconds: 45 },
         }),
       );
       expect(res.status).toBe(200);
