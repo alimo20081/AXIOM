@@ -184,13 +184,13 @@ async function solveViaHttp(url: string, payload: unknown, timeoutMs: number): P
       signal: controller.signal,
     });
   } catch (e) {
+    clearTimeout(timer);
     throw new SolverUnavailableError(
       `solver service unreachable: ${e instanceof Error ? e.message : String(e)} (timeout ${timeoutMs} ms)`,
     );
-  } finally {
-    clearTimeout(timer);
   }
   if (!res.ok && res.status !== 422 && res.status !== 500) {
+    clearTimeout(timer);
     throw new SolverUnavailableError(`solver service HTTP ${res.status}`);
   }
   // audit D23: a 500 (or 422) that does not parse as our contract (e.g. a
@@ -202,10 +202,12 @@ async function solveViaHttp(url: string, payload: unknown, timeoutMs: number): P
   try {
     body = await res.json();
   } catch {
+    clearTimeout(timer);
     throw new SolverUnavailableError(
       `solver service HTTP ${res.status} returned an unparseable body (not JSON)`,
     );
   }
+  clearTimeout(timer);
   const result = body as SolverResult;
   if (
     typeof result !== "object" || result === null ||
@@ -235,23 +237,25 @@ async function validateViaHttp(url: string, payload: unknown, timeoutMs: number)
       signal: controller.signal,
     });
   } catch (e) {
+    clearTimeout(timer);
     throw new SolverUnavailableError(
       `solver validation service unreachable: ${e instanceof Error ? e.message : String(e)} (timeout ${timeoutMs} ms)`,
     );
-  } finally {
-    clearTimeout(timer);
   }
   if (!res.ok && res.status !== 422 && res.status !== 500) {
+    clearTimeout(timer);
     throw new SolverUnavailableError(`solver validation service HTTP ${res.status}`);
   }
   let body: unknown;
   try {
     body = await res.json();
   } catch {
+    clearTimeout(timer);
     throw new SolverUnavailableError(
       `solver validation service HTTP ${res.status} returned an unparseable body (not JSON)`,
     );
   }
+  clearTimeout(timer);
   if (
     typeof body === "object" && body !== null &&
     typeof (body as ValidateReport).passed === "boolean" &&
