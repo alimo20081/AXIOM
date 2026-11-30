@@ -201,8 +201,9 @@ def solve(ds: Dataset, options: Options) -> dict:
         return _infeasible_result(ds, options, t0, phase_statuses, warnings, limits)
 
     if feasibility_status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        # Hint every session choice, including EMPTY. A complete hint avoids
-        # throwing away the feasible incumbent when adding optimization terms.
+        # Replace partial user hints with the complete feasible assignment.
+        # The user hints were already considered by the feasibility solve.
+        sm.model.ClearHints()
         for slot in sm.slots:
             for var in slot.vars.values():
                 sm.model.AddHint(var, int(feasibility_solver.value(var)))
