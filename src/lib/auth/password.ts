@@ -40,15 +40,32 @@ export async function verifyPassword(plain: string, stored: string): Promise<boo
   if (parts.length !== 6 || parts[0] !== "scrypt") return false;
   const [, n, rr, pp, saltHex, hashHex] = parts;
   try {
+    const cost = Number(n);
+    const blockSize = Number(rr);
+    const parallelization = Number(pp);
+    // Only accept parameters the application has intentionally issued.
+    // Unbounded values in a corrupted hash must not trigger huge allocations.
+    if (
+      !Number.isSafeInteger(cost) || cost < 16_384 || cost > N ||
+      (cost & (cost - 1)) !== 0 ||
+      blockSize !== r || parallelization !== p
+    ) return false;
+
     const salt = Buffer.from(saltHex, "hex");
     const expected = Buffer.from(hashHex, "hex");
-    if (expected.length === 0) return false;
-    const actual = await scryptAsync(plain, salt, expected.length, Number(n), Number(rr), Number(pp));
-    if (expected.length !== actual.length) return false;
+    if (salt.length !== 16 || expected.length !== KEYLEN) return false;
+    const actual = await scryptAsync(plain, salt, KEYLEN, cost, blockSize, parallelization);
     return timingSafeEqual(expected, actual);
   } catch {
     return false;
   }
+}
+
+/** True after successful verification when the stored hash should be upgraded. */
+export function passwordNeedsRehash(stored: string): boolean {
+  const parts = stored.split("$");
+  if (parts.length !== 6 || parts[0] !== "scrypt") return true;
+  return Number(parts[1]) !== N || Number(parts[2]) !== r || Number(parts[3]) !== p;
 }
 
 /** Current parameters, exported for tests and future upgrade checks. */
