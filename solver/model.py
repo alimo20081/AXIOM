@@ -228,6 +228,8 @@ class SchedulingModel:
                     slot.vars[key] = self.model.NewBoolVar(f"x_{a.id}_{j}_{key}")
                 slot.empty_var = self.model.NewBoolVar(f"e_{a.id}_{j}")
                 self.model.AddExactlyOne(list(slot.vars.values()) + [slot.empty_var])
+                if ds.requireFullCoverage:
+                    self.model.Add(slot.empty_var == 0)
                 # pin to the lock placement
                 self.model.Add(slot.vars[self._key(wanted)] == 1)
                 slots.append(slot)
@@ -241,6 +243,8 @@ class SchedulingModel:
                     )
                 slot.empty_var = self.model.NewBoolVar(f"e_{a.id}_{n_pinned + j}")
                 self.model.AddExactlyOne(list(slot.vars.values()) + [slot.empty_var])
+                if ds.requireFullCoverage:
+                    self.model.Add(slot.empty_var == 0)
                 slots.append(slot)
 
             # symmetry breaking among FREE slots: key-value ordering with
@@ -358,13 +362,13 @@ class SchedulingModel:
             if len(entries) > 1:
                 self.model.AddAtMostOne([e.var for e in entries])
         if self.ds.requireFullCoverage:
-            # Every teaching cell of every active class must contain exactly one lesson.
-            # Break periods are excluded by _teaching_orders.
-            for cls in self.ds.classes:
-                for day in self._school_days:
-                    for order in self._teaching_orders:
-                        entries = self.by_class_day_order.get((cls.id, day, order), [])
-                        self.model.AddExactlyOne([e.var for e in entries])
+            # Full coverage is implied by three invariants:
+            # 1. diagnostics require each class's weekly lesson periods to equal
+            #    its teaching-slot capacity;
+            # 2. every session is placed (empty_var == 0 in _build_sessions);
+            # 3. class collisions are forbidden above.
+            # Therefore every teaching cell is occupied exactly once. Avoid
+            # adding another large family of per-cell ExactlyOne constraints.
         for _key_, entries in self.by_teacher_day_order.items():
             if len(entries) > 1:
                 self.model.AddAtMostOne([e.var for e in entries])
