@@ -107,16 +107,6 @@ afterAll(async () => {
   await db.user.deleteMany({ where: { id: { in: [fx.adminId, fx.teacherUserId] } } });
 }, 120_000);
 
-type LessonIn = {
-  id?: string;
-  assignmentId: string;
-  dayIndex: number;
-  periodIndex: number;
-  length: number;
-  roomId: string | null;
-  isLocked: boolean;
-};
-
 async function loadLessons(id: string) {
   const res = await ttDetailRoute.GET(
     apiReq(`/api/timetables/${id}`, "GET", { token: fx.adminToken }),
