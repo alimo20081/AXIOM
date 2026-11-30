@@ -18,6 +18,7 @@ def base_school() -> dict:
             "academicYearId": "year1",
             "schoolDays": [0, 1, 2, 3, 4],
             "datasetVersion": 1,
+            "requireFullCoverage": False,  # focused unit tests; production builder always requires full coverage
             "generatedAt": "2026-11-27T00:00:00Z",
             "regenScope": {"kind": "FULL"},
         },
@@ -61,6 +62,20 @@ def base_school() -> dict:
         "locks": [],
         "notes": [],
     }
+
+
+def full_coverage_school() -> dict:
+    """A complete school fixture with supervised study filling the remaining cells."""
+    raw = base_school()
+    raw["meta"]["requireFullCoverage"] = True
+    raw["subjects"].append({"id": "s_study", "code": "STUDY", "nameAr": "دراسة موجهة", "nameEn": "Guided Study", "maxBlockLength": 1, "requiresSpecialRoom": False})
+    raw["teachers"].extend([
+        {"id": "t4", "code": "T4", "nameAr": "معلم دراسة ١", "nameEn": "Study Teacher 1", "maxWeeklyLessons": 25, "maxConsecutivePeriods": None, "unavailableDays": [], "unavailablePeriods": []},
+        {"id": "t5", "code": "T5", "nameAr": "معلم دراسة ٢", "nameEn": "Study Teacher 2", "maxWeeklyLessons": 25, "maxConsecutivePeriods": None, "unavailableDays": [], "unavailablePeriods": []},
+    ])
+    for class_id, teacher_id, room_id in (("c1", "t4", "r1"), ("c2", "t5", "r2")):
+        raw["assignments"].append({"id": f"study_{class_id}", "classId": class_id, "subjectId": "s_study", "teacherId": teacher_id, "weeklyPeriods": 13, "maxBlockLength": 1, "roomMode": "PREFERRED", "roomCandidates": [room_id], "preferredRoomId": room_id})
+    return raw
 
 
 def parse(raw: dict) -> Dataset:
