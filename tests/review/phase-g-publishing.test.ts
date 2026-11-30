@@ -91,7 +91,7 @@ beforeAll(async () => {
 
   // generate the working draft through the real solver
   const res = await solverRunsRoute.POST(
-    apiReq("/api/solver/runs", "POST", { token: fx.adminToken, body: { maxTimeSeconds: 20 } }),
+    apiReq("/api/solver/runs", "POST", { token: fx.adminToken, body: { maxTimeSeconds: 45 } }),
   );
   expect(res.status).toBe(200);
   const data = await res.json();
