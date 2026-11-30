@@ -179,27 +179,55 @@ def solve(ds: Dataset, options: Options) -> dict:
                 hinted += 1
                 break  # one hint per hint row (session index is a symmetry)
 
+    # ── feasibility-first warm start ────────────────────────────────────────
+    # Optimizing a large timetable before CP-SAT has any incumbent can consume
+    # the entire request budget and return UNKNOWN. First ask CP-SAT for one
+    # feasible schedule without an objective, then feed that complete schedule
+    # back as a hint to the lexicographic optimization phases.
+    budget = options.maxTimeSeconds
+    feasibility_limit = min(8.0, max(1.0, budget * 0.2))
+    phase_statuses: dict[str, str] = {}
+    limits = {"feasibility_limit_s": feasibility_limit}
+
+    feasibility_solver = cp_model.CpSolver()
+    feasibility_solver.parameters.num_search_workers = options.workers
+    feasibility_solver.parameters.random_seed = options.seed
+    feasibility_solver.parameters.max_time_in_seconds = feasibility_limit
+    feasibility_solver.parameters.stop_after_first_solution = True
+    feasibility_status = feasibility_solver.solve(sm.model)
+    phase_statuses["feasibility"] = feasibility_solver.StatusName(feasibility_status)
+
+    if feasibility_status == cp_model.INFEASIBLE:
+        return _infeasible_result(ds, options, t0, phase_statuses, warnings, limits)
+
+    if feasibility_status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        # Hint every session choice, including EMPTY. A complete hint avoids
+        # throwing away the feasible incumbent when adding optimization terms.
+        for slot in sm.slots:
+            for var in slot.vars.values():
+                sm.model.AddHint(var, int(feasibility_solver.value(var)))
+            if slot.empty_var is not None:
+                sm.model.AddHint(slot.empty_var, int(feasibility_solver.value(slot.empty_var)))
+
+    remaining_budget = max(0.1, budget - (time.perf_counter() - t0))
+
     # ── objective wiring ────────────────────────────────────────────────────
     fairness = sm.fairness_terms()
     total = _make_int(sm.model, "total_penalty", sm.total_penalty_expr())
 
-    phase_statuses: dict[str, str] = {}
     m_star = None
     m_var = None
     scale = None
 
-    # adaptive time budget: L1 (fairness) gets at most half the budget
-    # (typically seconds), L2 (total penalty) gets whatever remains —
-    # incumbents are returned honestly as FEASIBLE when the budget expires
-    # without a proof (the status records reality; nothing is claimed).
-    budget = options.maxTimeSeconds
-    l1_limit = min(30.0, budget / 2.0)
+    # adaptive time budget: L1 (fairness) gets at most half the remaining
+    # budget; L2 receives what is left. Feasible incumbents remain reportable.
+    l1_limit = min(30.0, remaining_budget / 2.0)
 
     solver = cp_model.CpSolver()
     solver.parameters.num_search_workers = options.workers
     solver.parameters.random_seed = options.seed
     solver.parameters.max_time_in_seconds = l1_limit
-    limits = {"L1_limit_s": l1_limit}
+    limits["L1_limit_s"] = l1_limit
 
     if fairness is not None:
         parts, scale = fairness
@@ -218,7 +246,7 @@ def solve(ds: Dataset, options: Options) -> dict:
                 f"solved with L2 only)"
             )
             sm.model.Minimize(total)
-            l2_limit = budget
+            l2_limit = max(0.1, budget - (time.perf_counter() - t0))
             limits["L2_limit_s"] = l2_limit
             solver.parameters.max_time_in_seconds = l2_limit
             status2 = solver.solve(sm.model)
@@ -259,7 +287,7 @@ def solve(ds: Dataset, options: Options) -> dict:
                 sm.model.Add(m_var == m_star)
             sm.model.Minimize(total)
             elapsed = time.perf_counter() - t0
-            l2_limit = max(5.0, budget - elapsed)
+            l2_limit = max(0.1, budget - elapsed)
             limits["L2_limit_s"] = l2_limit
             solver.parameters.max_time_in_seconds = l2_limit
             t2 = time.perf_counter()
@@ -273,14 +301,14 @@ def solve(ds: Dataset, options: Options) -> dict:
                 # re-solve L1 (the model was mutated with Minimize(total))
                 sm.model.ClearObjective()
                 sm.model.Minimize(m_var)
-                solver.parameters.max_time_in_seconds = max(5.0, budget - (time.perf_counter() - t0))
+                solver.parameters.max_time_in_seconds = max(0.1, budget - (time.perf_counter() - t0))
                 status1b = solver.solve(sm.model)
                 phase_statuses["L1_fairness_retry"] = solver.StatusName(status1b)
                 if status1b not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
                     return _unknown_result(phase_statuses, options, t0, "L1_RETRY_FAILED", warnings, limits)
     else:
         sm.model.Minimize(total)
-        l2_limit = budget
+        l2_limit = max(0.1, budget - (time.perf_counter() - t0))
         limits["L2_limit_s"] = l2_limit
         solver.parameters.max_time_in_seconds = l2_limit
         status2 = solver.solve(sm.model)
