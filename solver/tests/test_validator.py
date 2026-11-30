@@ -41,6 +41,11 @@ class TestValidatorBattery(unittest.TestCase):
         self.raw = base_school()
         self.sol = full_valid_solution(base_school())
 
+    def test_full_coverage_reports_empty_class_slots(self):
+        self.raw["meta"]["requireFullCoverage"] = True
+        rep = validate(self.raw, self.sol)
+        self.assertIn("CLASS_EMPTY_SLOT", [v.code for v in rep.errors])
+
     def test_class_collision(self):
         # a3 (class c1 science) moves onto a1's slot (same class, day 0, period 1)
         for p in self.sol:
