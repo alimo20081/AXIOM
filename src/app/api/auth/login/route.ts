@@ -8,7 +8,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { verifyPassword } from "@/lib/auth/password";
+import { hashPassword, passwordNeedsRehash, verifyPassword } from "@/lib/auth/password";
 import { createSession, SESSION_COOKIE, SESSION_TTL_MS } from "@/lib/auth/session";
 import { audit } from "@/lib/audit";
 import {
@@ -74,6 +74,15 @@ export async function POST(req: NextRequest) {
       { critical: true },
     );
     return NextResponse.json({ error: { code: "INVALID_CREDENTIALS" } }, { status: 401 });
+  }
+
+  // Upgrade valid legacy hashes after successful authentication. This keeps
+  // old accounts working while moving them to the current scrypt work factor.
+  if (passwordNeedsRehash(user.passwordHash)) {
+    await db.user.update({
+      where: { id: user.id },
+      data: { passwordHash: await hashPassword(body.password) },
+    });
   }
 
   if (user.status !== "ACTIVE") {
