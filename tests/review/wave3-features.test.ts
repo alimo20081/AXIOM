@@ -632,6 +632,13 @@ describe("Wave 3 Workflow B — public links, whitelist, QR", () => {
     const afterRevoke = await db.$transaction((tx) => resolvePublicTimetable(tx, link.token));
     expect(afterRevoke.state).toBe("REVOKED");
 
+    // ordinary upsert must not silently revive a revoked token
+    const revokedUpsert = await publicLinksRoute.POST(
+      apiReq("/api/public-links", "POST", { token: fx.adminToken, body: { classGroupId: fx.classId } }),
+    );
+    expect(revokedUpsert.status).toBe(409);
+    expect((await revokedUpsert.json()).error.code).toBe("LINK_REGENERATION_REQUIRED");
+
     // regenerate: a NEW token is minted
     const regen = await publicLinkDetailRoute.PATCH(
       apiReq(`/api/public-links/${fx.classId}`, "PATCH", { token: fx.adminToken, body: { classGroupId: fx.classId } }),
@@ -663,6 +670,17 @@ describe("Wave 3 Workflow B — public links, whitelist, QR", () => {
     const link = await db.publicLink.findUniqueOrThrow({ where: { classGroupId: fx.classId } });
     const expired = await db.$transaction((tx) => resolvePublicTimetable(tx, link.token));
     expect(expired.state).toBe("EXPIRED");
+
+    // an expired token must also require explicit regeneration
+    const expiredUpsert = await publicLinksRoute.POST(
+      apiReq("/api/public-links", "POST", { token: fx.adminToken, body: { classGroupId: fx.classId } }),
+    );
+    expect(expiredUpsert.status).toBe(409);
+    expect((await expiredUpsert.json()).error.code).toBe("LINK_REGENERATION_REQUIRED");
+    const unchanged = await db.publicLink.findUniqueOrThrow({ where: { classGroupId: fx.classId } });
+    expect(unchanged.token).toBe(link.token);
+    expect(unchanged.expiresAt?.getTime()).toBeLessThan(Date.now());
+
     await db.publicLink.update({ where: { classGroupId: fx.classId }, data: { expiresAt: null } });
 
     const unauth = await qrRoute.GET(
