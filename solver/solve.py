@@ -185,7 +185,7 @@ def solve(ds: Dataset, options: Options) -> dict:
     # feasible schedule without an objective, then feed that complete schedule
     # back as a hint to the lexicographic optimization phases.
     budget = options.maxTimeSeconds
-    feasibility_limit = min(8.0, max(1.0, budget * 0.2))
+    feasibility_limit = min(8.0, max(0.1, budget * 0.2))
     phase_statuses: dict[str, str] = {}
     limits = {"feasibility_limit_s": feasibility_limit}
 
@@ -210,11 +210,10 @@ def solve(ds: Dataset, options: Options) -> dict:
             if slot.empty_var is not None:
                 sm.model.AddHint(slot.empty_var, int(feasibility_solver.value(slot.empty_var)))
 
-    remaining_budget = max(0.1, budget - (time.perf_counter() - t0))
-
     # ── objective wiring ────────────────────────────────────────────────────
     fairness = sm.fairness_terms()
     total = _make_int(sm.model, "total_penalty", sm.total_penalty_expr())
+    remaining_budget = max(0.1, budget - (time.perf_counter() - t0))
 
     m_star = None
     m_var = None
