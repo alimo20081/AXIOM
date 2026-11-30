@@ -243,7 +243,7 @@ def solve(ds: Dataset, options: Options) -> dict:
     # feasible schedule without an objective, then feed that complete schedule
     # back as a hint to the lexicographic optimization phases.
     budget = options.maxTimeSeconds
-    feasibility_limit = min(10.0, max(0.1, budget * 0.35))
+    feasibility_limit = min(30.0, max(0.1, budget * 0.5))
     phase_statuses: dict[str, str] = {}
     limits = {"feasibility_limit_s": feasibility_limit}
 
