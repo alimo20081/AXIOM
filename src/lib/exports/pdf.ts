@@ -51,7 +51,7 @@ function pythonCandidates(): string[] {
   return [...new Set(candidates)];
 }
 
-let cachedPython: string | null | undefined;
+let cachedPython: string | undefined;
 let probePromise: Promise<string | null> | null = null;
 
 async function probePython(): Promise<string | null> {
@@ -84,7 +84,8 @@ async function probePython(): Promise<string | null> {
       });
       if (available) { cachedPython = candidate; return candidate; }
     }
-    cachedPython = null;
+    // Do not cache a miss: the boot-time Python runtime provisioner may
+    // finish after the first export request, without restarting the server.
     return null;
   })();
   try { return await probePromise; } finally { probePromise = null; }
