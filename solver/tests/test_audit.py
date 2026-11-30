@@ -67,6 +67,18 @@ class TestD1GapObjective(unittest.TestCase):
         sm = SchedulingModel(ds, parse_options({})).build()
         self.assertIn("gaps", sm.penalty_components)
 
+    def test_feasibility_model_defers_soft_objective_variables(self):
+        ds = parse(base_school())
+        sm = SchedulingModel(ds, parse_options({})).build(include_objectives=False)
+
+        self.assertEqual(sm.penalty_components, {})
+        self.assertEqual(sm.pref_penalty_by_teacher, {})
+        self.assertEqual(sm.teacher_weekly_periods, {})
+
+        sm.build_objectives()
+        self.assertTrue(sm.teacher_weekly_periods)
+        self.assertIn("gaps", sm.penalty_components)
+
 
 class TestD2WeeklyTotalsNoPlacements(unittest.TestCase):
     """D2: required lessons were silently omittable when no placements exist."""
