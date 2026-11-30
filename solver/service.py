@@ -16,6 +16,7 @@ database — the dataset is built by the application and passed in.
 from __future__ import annotations
 
 import argparse
+import logging
 
 import ortools
 from fastapi import FastAPI
@@ -24,6 +25,7 @@ from fastapi.responses import JSONResponse
 from .contract import ContractError, parse_request
 from .solve import solve
 
+logger = logging.getLogger("axiom.solver")
 app = FastAPI(title="AXIOM Solver Service", version="1")
 
 
@@ -50,14 +52,13 @@ def validate_endpoint(payload: dict) -> JSONResponse:
                 "warnings": [],
             },
         )
-    except Exception:  # noqa: BLE001 — report honestly, never a silent 200
-        import traceback
-
+    except Exception:  # noqa: BLE001 — keep traceback in server logs only
+        logger.exception("Unexpected solver validation failure")
         return JSONResponse(
             status_code=500,
             content={
                 "passed": False,
-                "errors": [{"code": "INTERNAL_ERROR", "message": traceback.format_exc(limit=5), "entityIds": []}],
+                "errors": [{"code": "INTERNAL_ERROR", "message": "Internal validation error; check service logs.", "entityIds": []}],
                 "warnings": [],
             },
         )
@@ -83,15 +84,14 @@ def solve_endpoint(payload: dict) -> JSONResponse:
         )
     try:
         result = solve(req.dataset, req.options)
-    except Exception:  # noqa: BLE001 — report honestly, never a silent 200
-        import traceback
-
+    except Exception:  # noqa: BLE001 — keep traceback in server logs only
+        logger.exception("Unexpected solver execution failure")
         return JSONResponse(
             status_code=500,
             content={
                 "status": "ERROR",
                 "placements": [],
-                "validation": {"passed": False, "errors": [{"code": "INTERNAL_ERROR", "message": traceback.format_exc(limit=5), "entityIds": []}], "warnings": []},
+                "validation": {"passed": False, "errors": [{"code": "INTERNAL_ERROR", "message": "Internal solver error; check service logs.", "entityIds": []}], "warnings": []},
                 "objective": None,
                 "explanation": None,
                 "datasetWarnings": [],
