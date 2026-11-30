@@ -258,18 +258,12 @@ async function main() {
         "administrator through the user-management APIs with a real password.",
     );
   }
-  // Wave 3 (credential rotation): passwords come from the operator's
-  // environment (AXIOM_SEED_PASSWORD_<USERNAME>) or are generated randomly
-  // and printed to the console ONCE. No fixed password lives in source.
+  // Showcase accounts share the public demo password by default. Operators
+  // can override each account with AXIOM_SEED_PASSWORD_<USERNAME>.
   const mkUser = async (
     username: string, email: string, role: string,
   ) => {
-    const pass =
-      demoSeedPassword(username) ??
-      `Axiom-${crypto.randomUUID()}!${Date.now().toString(36)}`;
-    if (!demoSeedPassword(username)) {
-      console.log(`[seed] demo account '${username}' password (generated, shown once): ${pass}`);
-    }
+    const pass = demoSeedPassword(username);
     return db.user.create({
       data: { username, email, role, locale: "ar", passwordHash: await hashPassword(pass) },
     });
