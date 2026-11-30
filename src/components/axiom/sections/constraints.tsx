@@ -26,6 +26,51 @@ const TYPES = [
 ] as const;
 
 type TargetMap = Record<string, string[]>; // one id list keyed by scope noun
+type ParamsForm = { maxLessons: string; minLessons: string; maxPeriods: string; maxPerDay: string; days: string; periods: string; roomIds: string[]; description: string };
+type ExceptionTargets = { teacherIds: string[]; classIds: string[]; gradeIds: string[]; subjectIds: string[]; roomIds: string[] };
+const EMPTY_PARAMS: ParamsForm = { maxLessons: "", minLessons: "", maxPeriods: "", maxPerDay: "", days: "", periods: "", roomIds: [], description: "" };
+const EMPTY_EXCEPTION_TARGETS: ExceptionTargets = { teacherIds: [], classIds: [], gradeIds: [], subjectIds: [], roomIds: [] };
+
+function parseParamsForm(type: string, json: string): ParamsForm {
+  const root = JSON.parse(json || "{}") as Record<string, unknown>;
+  const p = type === "OTHER" && root.params && typeof root.params === "object" ? root.params as Record<string, unknown> : root;
+  const str = (key: string) => p[key] == null ? "" : String(p[key]);
+  return {
+    maxLessons: str("maxLessons"), minLessons: str("minLessons"), maxPeriods: str("maxPeriods"),
+    maxPerDay: str("maxPerDay"), days: Array.isArray(p.days) ? p.days.join(", ") : "",
+    periods: Array.isArray(p.periods) ? p.periods.join(", ") : "",
+    roomIds: Array.isArray(p.roomIds) ? p.roomIds.filter((x): x is string => typeof x === "string") : [],
+    description: typeof p.description === "string" ? p.description : "",
+  };
+}
+
+function buildConstraintParams(type: string, form: ParamsForm): Record<string, unknown> {
+  const integer = (value: string) => {
+    const n = Number(value);
+    if (!value.trim() || !Number.isInteger(n)) throw new Error("Required integer");
+    return n;
+  };
+  const integerList = (value: string) => {
+    const list = value.split(",").map((x) => x.trim()).filter(Boolean).map(Number);
+    if (list.length === 0 || list.some((x) => !Number.isInteger(x))) throw new Error("Invalid number list");
+    return [...new Set(list)];
+  };
+  switch (type) {
+    case "MAX_WEEKLY_LOAD":
+    case "MAX_DAILY_LESSONS": return { type, maxLessons: integer(form.maxLessons) };
+    case "MIN_DAILY_LESSONS": return { type, minLessons: integer(form.minLessons) };
+    case "MAX_CONSECUTIVE_PERIODS": return { type, maxPeriods: integer(form.maxPeriods) };
+    case "FORBIDDEN_SLOT": return { type, periods: integerList(form.periods), ...(form.days.trim() ? { days: integerList(form.days) } : {}) };
+    case "MANDATORY_ROOM":
+      if (form.roomIds.length === 0) throw new Error("Select a room");
+      return { type, roomIds: form.roomIds };
+    case "SUBJECT_DISTRIBUTION": return { type, maxPerDay: integer(form.maxPerDay) };
+    case "OTHER":
+      if (!form.description.trim()) throw new Error("Description required");
+      return { type, params: { description: form.description.trim() } };
+    default: throw new Error("Unsupported constraint type");
+  }
+}
 type ConstraintForm = {
   nameAr: string; nameEn: string; scope: string; type: string;
   isHard: boolean; weight: string; active: boolean;
@@ -45,13 +90,12 @@ export function ConstraintsSection(ctx: Ctx) {
   const subjects = data.subjects ?? [];
   const teachers = data.teachers ?? [];
   const rooms = data.rooms ?? [];
-  const periods = data.periods ?? [];
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const form = useForm<ConstraintForm>(EMPTY);
   const [targetIds, setTargetIds] = useState<string[]>([]);
-  const [paramText, setParamText] = useState(""); // structured per type below
+  const [paramsForm, setParamsForm] = useState<ParamsForm>(EMPTY_PARAMS)
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<ConstraintRow | null>(null);
@@ -60,7 +104,8 @@ export function ConstraintsSection(ctx: Ctx) {
   // exception dialog
   const [excOpen, setExcOpen] = useState(false);
   const [excConstraint, setExcConstraint] = useState<ConstraintRow | null>(null);
-  const excForm = useForm<{ reason: string; affects: string }>({ reason: "", affects: "" });
+  const excForm = useForm<{ reason: string }>({ reason: "" });
+  const [excTargets, setExcTargets] = useState<ExceptionTargets>(EMPTY_EXCEPTION_TARGETS);
   const [excError, setExcError] = useState<string | null>(null);
   const [excBusy, setExcBusy] = useState(false);
   const [revoking, setRevoking] = useState<ExceptionRow | null>(null);
@@ -87,7 +132,7 @@ export function ConstraintsSection(ctx: Ctx) {
     setEditingId(null);
     form.reset(EMPTY);
     setTargetIds([]);
-    setParamText("");
+    setParamsForm(EMPTY_PARAMS);
     setError(null);
     setDialogOpen(true);
   };
@@ -102,7 +147,7 @@ export function ConstraintsSection(ctx: Ctx) {
     const target = c.targetJson ? (JSON.parse(c.targetJson) as TargetMap) : null;
     const noun = scopeNoun(c.scope);
     setTargetIds(target && noun ? target[noun] ?? [] : []);
-    setParamText(c.paramsJson);
+    setParamsForm(parseParamsForm(c.type, c.paramsJson));
     setError(null);
     setDialogOpen(true);
   };
@@ -112,15 +157,11 @@ export function ConstraintsSection(ctx: Ctx) {
     setError(null);
     let params: unknown;
     try {
-      params = JSON.parse(paramText || "{}");
+      params = buildConstraintParams(form.form.type, paramsForm);
     } catch {
       setBusy(false);
       setError(tr("constraints.invalidParams"));
       return;
-    }
-    // attach the type discriminator expected by the API union schema
-    if (params && typeof params === "object" && !("type" in (params as object))) {
-      params = { type: form.form.type, ...(params as object) };
     }
     const noun = scopeNoun(form.form.scope);
     const target =
@@ -167,7 +208,8 @@ export function ConstraintsSection(ctx: Ctx) {
 
   const openException = (c: ConstraintRow) => {
     setExcConstraint(c);
-    excForm.reset({ reason: "", affects: "" });
+    excForm.reset({ reason: "" });
+    setExcTargets(EMPTY_EXCEPTION_TARGETS);
     setExcError(null);
     setExcOpen(true);
   };
@@ -175,10 +217,8 @@ export function ConstraintsSection(ctx: Ctx) {
     if (!excConstraint) return;
     setExcBusy(true);
     setExcError(null);
-    let affects: unknown;
-    try {
-      affects = JSON.parse(excForm.form.affects || "{}");
-    } catch {
+    const affects = Object.fromEntries(Object.entries(excTargets).filter(([, ids]) => ids.length > 0));
+    if (Object.keys(affects).length === 0) {
       setExcBusy(false);
       setExcError(tr("constraints.invalidAffects"));
       return;
@@ -401,7 +441,7 @@ export function ConstraintsSection(ctx: Ctx) {
           <Field label={tr("constraints.type")}>
             <Select
               value={form.form.type}
-              onValueChange={(v) => { form.set("type", v); setParamText(""); }}
+              onValueChange={(v) => { form.set("type", v); setParamsForm(EMPTY_PARAMS); }}
               disabled={editingId !== null}
             >
               <SelectTrigger><SelectValue /></SelectTrigger>
@@ -438,9 +478,16 @@ export function ConstraintsSection(ctx: Ctx) {
             </div>
           </Field>
         ) : null}
-        <Field label={tr("constraints.params")} hint={tr("constraints.paramsHint")}>
-          <Textarea value={paramText} onChange={(e) => setParamText(e.target.value)} dir="ltr" rows={3} placeholder={paramsPlaceholder(form.form.type, periods)} />
-        </Field>
+        <div className="space-y-3 rounded-md border p-3">
+          <p className="text-sm font-medium">{tr("constraints.params")}</p>
+          {form.form.type === "MAX_WEEKLY_LOAD" || form.form.type === "MAX_DAILY_LESSONS" ? <Field label={tr("constraints.maxLessons")}><Input type="number" min={1} max={60} value={paramsForm.maxLessons} onChange={(e) => setParamsForm((p) => ({ ...p, maxLessons: e.target.value }))} dir="ltr" /></Field> : null}
+          {form.form.type === "MIN_DAILY_LESSONS" ? <Field label={tr("constraints.minLessons")}><Input type="number" min={0} max={12} value={paramsForm.minLessons} onChange={(e) => setParamsForm((p) => ({ ...p, minLessons: e.target.value }))} dir="ltr" /></Field> : null}
+          {form.form.type === "MAX_CONSECUTIVE_PERIODS" ? <Field label={tr("constraints.maxPeriods")}><Input type="number" min={1} max={8} value={paramsForm.maxPeriods} onChange={(e) => setParamsForm((p) => ({ ...p, maxPeriods: e.target.value }))} dir="ltr" /></Field> : null}
+          {form.form.type === "SUBJECT_DISTRIBUTION" ? <Field label={tr("constraints.maxPerDay")}><Input type="number" min={1} max={8} value={paramsForm.maxPerDay} onChange={(e) => setParamsForm((p) => ({ ...p, maxPerDay: e.target.value }))} dir="ltr" /></Field> : null}
+          {form.form.type === "FORBIDDEN_SLOT" ? <div className="grid grid-cols-2 gap-3"><Field label={tr("constraints.periodsList")} hint={tr("constraints.listHint")}><Input value={paramsForm.periods} onChange={(e) => setParamsForm((p) => ({ ...p, periods: e.target.value }))} dir="auto" placeholder="1, 2, 5" /></Field><Field label={tr("constraints.daysList")} hint={tr("constraints.daysHint")}><Input value={paramsForm.days} onChange={(e) => setParamsForm((p) => ({ ...p, days: e.target.value }))} dir="auto" placeholder="0, 3" /></Field></div> : null}
+          {form.form.type === "MANDATORY_ROOM" ? <Field label={tr("constraints.roomsList")}><div className="flex flex-wrap gap-2">{rooms.map((room) => <label key={room.id} className="flex items-center gap-1.5 rounded border px-2 py-1 text-xs"><input type="checkbox" checked={paramsForm.roomIds.includes(room.id)} onChange={(e) => setParamsForm((p) => ({ ...p, roomIds: e.target.checked ? [...p.roomIds, room.id] : p.roomIds.filter((id) => id !== room.id) }))} /><span>{pick(room.nameAr, room.nameEn)} ({room.code})</span></label>)}</div></Field> : null}
+          {form.form.type === "OTHER" ? <Field label={tr("constraints.description")} hint={tr("constraints.otherHint")}><Textarea value={paramsForm.description} onChange={(e) => setParamsForm((p) => ({ ...p, description: e.target.value }))} dir="auto" rows={3} /></Field> : null}
+        </div>
         <div className="grid grid-cols-2 gap-3 items-end">
           <label className="flex items-center gap-2 text-sm">
             <Checkbox checked={form.form.isHard} onCheckedChange={(v) => form.set("isHard", v === true)} />
@@ -476,7 +523,15 @@ export function ConstraintsSection(ctx: Ctx) {
           <Textarea value={excForm.form.reason} onChange={(e) => excForm.set("reason", e.target.value)} dir="auto" rows={3} />
         </Field>
         <Field label={tr("constraints.exceptionAffects")} hint={tr("constraints.affectsHint")}>
-          <Textarea value={excForm.form.affects} onChange={(e) => excForm.set("affects", e.target.value)} dir="ltr" rows={2} placeholder={`{"teacherCode": "T01", "maxLessons": 26}`} />
+          <div className="space-y-2 max-h-64 overflow-auto rounded-md border p-2">
+            {([
+              ["teacherIds", tr("constraints.exceptionTeachers"), teachers.map((x) => ({ id: x.id, label: pick(x.fullNameAr, x.fullNameEn) }))],
+              ["classIds", tr("constraints.exceptionClasses"), classes.map((x) => ({ id: x.id, label: x.code }))],
+              ["gradeIds", tr("constraints.exceptionGrades"), grades.map((x) => ({ id: x.id, label: pick(x.nameAr, x.nameEn) }))],
+              ["subjectIds", tr("constraints.exceptionSubjects"), subjects.map((x) => ({ id: x.id, label: pick(x.nameAr, x.nameEn) }))],
+              ["roomIds", tr("constraints.exceptionRooms"), rooms.map((x) => ({ id: x.id, label: `${pick(x.nameAr, x.nameEn)} (${x.code})` }))],
+            ] as const).map(([key, label, options]) => <div key={key} className="space-y-1"><p className="text-xs font-medium">{label}</p><div className="flex flex-wrap gap-1.5">{options.map((option) => <label key={option.id} className="flex items-center gap-1 rounded border px-2 py-1 text-xs"><input type="checkbox" checked={excTargets[key].includes(option.id)} onChange={(e) => setExcTargets((current) => ({ ...current, [key]: e.target.checked ? [...current[key], option.id] : current[key].filter((id) => id !== option.id) }))} /><span>{option.label}</span></label>)}</div></div>)}
+          </div>
         </Field>
         {excError ? <div className="text-xs text-destructive">{excError}</div> : null}
       </FormDialog>
@@ -511,16 +566,3 @@ export function ConstraintsSection(ctx: Ctx) {
   );
 }
 
-function paramsPlaceholder(type: string, periods: { orderIndex: number }[]): string {
-  const periodHint = periods.length > 0 ? `[${periods.map((p) => p.orderIndex).join(", ")}]` : "[1, 2]";
-  switch (type) {
-    case "MAX_WEEKLY_LOAD": return `{"maxLessons": 25}`;
-    case "MAX_DAILY_LESSONS": return `{"maxLessons": 7}`;
-    case "MIN_DAILY_LESSONS": return `{"minLessons": 1}`;
-    case "MAX_CONSECUTIVE_PERIODS": return `{"maxPeriods": 3}`;
-    case "FORBIDDEN_SLOT": return `{"periods": ${periodHint}, "days": [0, 3]}`;
-    case "MANDATORY_ROOM": return `{"roomIds": ["room-id"]}`;
-    case "SUBJECT_DISTRIBUTION": return `{"maxPerDay": 1}`;
-    default: return `{"any": "value"}`;
-  }
-}
