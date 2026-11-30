@@ -463,6 +463,7 @@ describe("Phase G — versioning & publishing", () => {
     { timeout: 120_000 },
     async () => {
       const draftId = fx.newDraftId!;
+      const lessons = await loadLessons(draftId);
       // Keep full class coverage: exchange two occurrences of the same
       // assignment so both original slots remain occupied and valid.
       const { a, b } = pickSameAssignmentSwap(lessons);
