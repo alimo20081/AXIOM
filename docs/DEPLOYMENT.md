@@ -25,8 +25,9 @@ Optional components:
 | `AXIOM_SOLVE_TIME_CAP` | behind a short-timeout proxy | ceiling (seconds, 5–600, default 600) applied SERVER-SIDE to every synchronous solve budget (`effectiveSolveBudget`). Behind the preview gateway (~30 s request cutoff, measured 28 Nov 2026) it MUST stay ≤ ~20 s so the browser actually receives the solve result |
 | `AXIOM_PYTHON` | no | explicit Python interpreter for solver/PDF subprocesses |
 | `FCM_CREDENTIALS_JSON` | no | FCM service account (push delivery) |
-| `AXIOM_DEMO_ACCOUNTS` | demo only | `1` re-enables the demo-username panel (usernames + roles only — passwords are NEVER displayed) |
-| `AXIOM_SEED_PASSWORD_<USERNAME>` | seeding | per-account seed passwords (otherwise random, printed once) |
+| `AXIOM_DEMO_ACCOUNTS` | demo only | `1` re-enables the demo account panel and shared demo password |
+| `AXIOM_DEMO_SEED` | seeding | `1` explicitly permits demo-user seeding in production |
+| `AXIOM_SEED_PASSWORD_<USERNAME>` | optional seeding | per-account override; defaults to the public showcase password `AxiomDemo2026!` |
 
 ## The reverse-proxy trap (Gate 0 lesson, 27 Nov 2026)
 
@@ -107,6 +108,10 @@ standalone build).
   `meta.maxTimeSeconds` equals the configured cap (clamping in force)
 * PDF export `GET /api/exports/school?format=pdf` → 200 `%PDF` (Python
   runtime healthy)
+
+## Demo credentials
+
+The isolated showcase database uses `sysadmin`, `principal`, `ahmed.t`, and `sara.t` with the shared public password `AxiomDemo2026!`. These credentials are deliberately public and must only be used with disposable sample data. Do not point a public demo build at a real school's database.
 
 ## Database
 
