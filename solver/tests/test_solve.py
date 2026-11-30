@@ -11,7 +11,7 @@ import unittest
 
 from solver.contract import parse_dataset, parse_options, parse_request, Placement
 from solver.solve import solve
-from solver.tests.fixtures import base_school
+from solver.tests.fixtures import base_school, full_coverage_school
 
 
 def run_solve(raw: dict, options: dict | None = None) -> dict:
@@ -61,6 +61,29 @@ class TestSolveHappyPath(unittest.TestCase):
         self.assertTrue(result["validation"]["passed"])
         lengths = [p["length"] for p in result["placements"] if p["assignmentId"] in ("a1", "a4")]
         self.assertTrue(any(l >= 2 for l in lengths), msg=f"lengths: {lengths}")
+
+
+class TestFullCoverage(unittest.TestCase):
+    def test_every_teaching_slot_is_filled(self):
+        raw = full_coverage_school()
+        result = run_solve(raw)
+        self.assertIn(result["status"], ("OPTIMAL", "FEASIBLE"), msg=str(result)[:2000])
+        self.assertTrue(result["validation"]["passed"], msg=str(result["validation"])[:1000])
+        assignment_by_id = {a["id"]: a for a in raw["assignments"]}
+        occupied = set()
+        for p in result["placements"]:
+            assignment = assignment_by_id[p["assignmentId"]]
+            for order in range(p["periodIndex"], p["periodIndex"] + p["length"]):
+                occupied.add((assignment["classId"], p["dayIndex"], order))
+        expected = {(cid, day, period) for cid in ("c1", "c2") for day in range(5) for period in (1, 2, 3, 5, 6)}
+        self.assertEqual(occupied, expected)
+
+    def test_underfilled_class_is_rejected_before_solving(self):
+        raw = base_school()
+        raw["meta"]["requireFullCoverage"] = True
+        result = run_solve(raw)
+        self.assertEqual(result["status"], "ERROR")
+        self.assertIn("CLASS_WEEKLY_UNDERLOAD", {e["code"] for e in result["validation"]["errors"]})
 
 
 class TestInfeasibility(unittest.TestCase):
