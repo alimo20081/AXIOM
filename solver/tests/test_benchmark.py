@@ -103,12 +103,12 @@ def synthetic_school(n_grades: int, classes_per_grade: int, teachers_per_grade: 
                 "defaultRoomId": room_id,
             })
             plan = [
-                ("s_math", core_teachers[0], 5, 2),
-                ("s_ar", core_teachers[1 % len(core_teachers)], 5, 2),
-                ("s_en", core_teachers[2 % len(core_teachers)], 4, 2),
-                ("s_sci", core_teachers[3 % len(core_teachers)], 3, 1),
-                ("s_comp", comp_tid, 1, 1),
-                ("s_pe", pe_tid, 2, 1),
+                ("s_math", core_teachers[0], 10, 2),
+                ("s_ar", core_teachers[1 % len(core_teachers)], 10, 2),
+                ("s_en", core_teachers[2 % len(core_teachers)], 8, 2),
+                ("s_sci", core_teachers[3 % len(core_teachers)], 6, 1),
+                ("s_comp", comp_tid, 2, 1),
+                ("s_pe", pe_tid, 4, 1),
             ]
             for i, (sid, tid, weekly, maxblock) in enumerate(plan):
                 a_id = f"a_{cid}_{i}"
