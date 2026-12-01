@@ -178,7 +178,7 @@ def solve(ds: Dataset, options: Options) -> dict:
             "placements": [],
             "validation": {
                 "passed": False,
-                "errors": [{"code": "DATASET_ERRORS", "message": e.message, "entityIds": e.entity_ids} for e in errors],
+                "errors": [e.to_json() for e in errors],
                 "warnings": [],
             },
             "objective": None,
