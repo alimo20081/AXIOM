@@ -33,7 +33,7 @@ def synthetic_school(n_grades: int, classes_per_grade: int, teachers_per_grade: 
     ]
     classes, subjects, teachers, rooms, assignments = [], [], [], [], []
 
-    subjects.append({"id": "s_math", "code": "MATH", "nameAr": "رياضيات", "nameEn": "Math", "maxBlockLength": 2, "requiresSpecialRoom": False})
+    subjects.append({"id": "s_math", "code": "MATH", "nameAr": "رياضيات", "nameEn": "Math", "maxBlockLength": 1, "requiresSpecialRoom": False})
     subjects.append({"id": "s_ar", "code": "ARABIC", "nameAr": "لغة عربية", "nameEn": "Arabic", "maxBlockLength": 2, "requiresSpecialRoom": False})
     subjects.append({"id": "s_en", "code": "ENGLISH", "nameAr": "لغة إنجليزية", "nameEn": "English", "maxBlockLength": 2, "requiresSpecialRoom": False})
     subjects.append({"id": "s_sci", "code": "SCIENCE", "nameAr": "علوم", "nameEn": "Science", "maxBlockLength": 1, "requiresSpecialRoom": False})
@@ -103,9 +103,9 @@ def synthetic_school(n_grades: int, classes_per_grade: int, teachers_per_grade: 
                 "defaultRoomId": room_id,
             })
             plan = [
-                ("s_math", core_teachers[0], 10, 2),
-                ("s_ar", core_teachers[1 % len(core_teachers)], 10, 2),
-                ("s_en", core_teachers[2 % len(core_teachers)], 8, 2),
+                ("s_math", core_teachers[0], 10, 1),
+                ("s_ar", core_teachers[1 % len(core_teachers)], 10, 1),
+                ("s_en", core_teachers[2 % len(core_teachers)], 8, 1),
                 ("s_sci", core_teachers[3 % len(core_teachers)], 6, 1),
                 ("s_comp", comp_tid, 2, 1),
                 ("s_pe", pe_tid, 4, 1),
