@@ -369,23 +369,56 @@ class SchedulingModel:
     # ── collision-freedom (physical — NEVER switchable, rule 28) ──────────
 
     def _collision_freedom(self) -> None:
+        # Under requireFullCoverage the per-cell AtMostOne for CLASS cells is
+        # mathematically an ExactlyOne: diagnostics guarantee each class's
+        # weekly lesson periods equal its teaching-slot capacity, weekly
+        # totals place exactly that many periods, and placements only cover
+        # valid teaching cells — so every cell is covered exactly once.
+        # Posting the implied equality explicitly is redundant but gives
+        # CP-SAT a direct channeling constraint; without it the first-solution
+        # search on tight full-coverage schools (24-class benchmark) could not
+        # propagate occupancy and returned UNKNOWN long before finding a
+        # feasible timetable.
+        full_coverage = self.ds.requireFullCoverage
         for _key_, entries in self.by_class_day_order.items():
-            if len(entries) > 1:
+            if full_coverage:
+                self.model.AddExactlyOne([e.var for e in entries])
+            elif len(entries) > 1:
                 self.model.AddAtMostOne([e.var for e in entries])
-        # Full coverage is implied by three invariants:
-        # 1. diagnostics require each class's weekly lesson periods to equal
-        #    its teaching-slot capacity;
-        # 2. weekly totals place exactly the required number of periods;
-        # 3. class collisions are forbidden above.
-        # Since placements only cover valid teaching cells, this implies
-        # every cell is occupied exactly once. Avoid adding another large
-        # family of per-cell ExactlyOne constraints.
         for _key_, entries in self.by_teacher_day_order.items():
             if len(entries) > 1:
                 self.model.AddAtMostOne([e.var for e in entries])
         for _key_, entries in self.by_room_day_order.items():
             if len(entries) > 1:
                 self.model.AddAtMostOne([e.var for e in entries])
+        self._coverage_redundant_daily_totals()
+
+    def _coverage_redundant_daily_totals(self) -> None:
+        """Implied per-(class, day) exact occupancy under full coverage.
+
+        Weekly totals (== capacity), per-cell AtMostOne, and the daily cell
+        count (teaching periods are a per-day template) imply that each class
+        occupies EXACTLY len(teaching_orders) periods every school day.
+        Posting the implied equality gives the LP relaxation a strong daily
+        channeling constraint; it costs nothing (0 new variables) and is
+        skipped entirely for non-full-coverage datasets.
+        """
+        if not self.ds.requireFullCoverage:
+            return
+        per_day = len(self._teaching_orders)
+        if per_day == 0:
+            return
+        by_class_day: dict[tuple[str, int], list[Entry]] = {}
+        for e in self.entries:
+            cid = self.ds.assignment_by_id[e.assignment_id].classId
+            by_class_day.setdefault((cid, e.day), []).append(e)
+        for (_cid, _day), entries in by_class_day.items():
+            self.model.Add(
+                cp_model.LinearExpr.WeightedSum(
+                    [e.var for e in entries], [e.length for e in entries]
+                )
+                == per_day
+            )
 
     # ── teacher availability (record + approved demands + FORBIDDEN_SLOT) ──
 
@@ -786,7 +819,7 @@ class SchedulingModel:
         for e in self.by_teacher.get(p.teacherId, []):
             covered = range(e.start, e.start + e.length)
             if p.kind == "AVOID_DAYS":
-                if p.days and e.day in p.days:
+                if p.days and e.day not in p.days:
                     terms.append((p.weight * e.length, e.var))
             elif p.kind == "AVOID_PERIODS":
                 if p.day is None or p.day == e.day:
