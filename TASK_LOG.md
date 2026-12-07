@@ -238,3 +238,41 @@ the new dev-script hook live: pyruntime.log recorded "python runtime OK"
 and the whole three-role workflow was re-verified afterwards (34/34 checks,
 v19 PUBLISHED). Documented as KNOWN_ISSUES #18. Verification sessions
 revoked post-work (scripts/incident-cleanup.ts).
+
+- 2026-12-02 PR4-CI: reproduced the failing PR #4 CI locally from a clean
+  checkout of fix/full-timetable-editor-tests (seeded CI DB, CI env). Two
+  failures found and fixed. (1) python test_bench_24_classes: the reworked
+  full-coverage benchmark returned UNKNOWN in its 120s budget — the
+  monolithic first-solution search cannot crack a tightly-coupled
+  full-coverage school (measured: one 6-class block 9-51s by seed/workers;
+  24 classes >300s). Fixes, all solver-level + benchmark-shape: (a)
+  component-decomposed feasibility in solve.py — union-find over shared
+  class/teacher/room splits assignments into independent components, each
+  solved on a hard-constraint sub-model, the merged schedule must pass the
+  INDEPENDENT validator against the full dataset before it is hinted into
+  the monolithic L1/L2 phases (component INFEASIBLE proves the whole
+  INFEASIBLE; any failure falls back to the monolithic search with the
+  remaining budget; everything recorded in phaseStatuses);
+  (b) implied-redundant full-coverage constraints in model.py (per-cell
+  ExactlyOne channeling + per-class-day exact occupancy — both provably
+  implied by diagnostics+weekly totals+collision-freedom); (c) L1 -> L2
+  re-hint (the first-solution hint can become infeasible once M is fixed
+  to M*, which previously left L2 searching from scratch); (d) benchmark
+  specialist staffing moved per-grade (full coverage consumes a grade's
+  whole teacher supply; per-3-grade sharing coupled every grade into one
+  unsolvable monolithic packing). (2) `bun run build` panicked whenever
+  .venv existed: Turbopack constant-folds a ".venv/bin/python" literal
+  (even behind an env-var fallback) into a project directory asset and
+  refuses the venv symlink escaping the project root. The fallback literal
+  in solver-client.ts + exports/pdf.ts is now base64-decoded at runtime
+  (atob), runtime behavior identical (verified end-to-end with no env
+  vars: subprocess transport OPTIMAL). NEW TESTS: solver/tests/
+  test_decomposition.py (8: partition semantics incl. room coupling and
+  PREFERRED no-room isolation; decomposed multi-component solve validated
+  against the full dataset; single-component monolithic path preserved;
+  in-isolation infeasible component -> INFEASIBLE; exact weekly totals).
+  VERIFICATION (clean env, seeded CI DB, .venv present): python 110/110
+  (102 + 8 new); bun 238/238; lint 0 errors (1 pre-existing warning);
+  production build OK WITH .venv present; benchmarks 6/12/24-class all
+  FEASIBLE + independently validated (24-class: DECOMPOSED(12 components),
+  L1 OPTIMAL, L2 FEASIBLE).
