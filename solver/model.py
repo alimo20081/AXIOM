@@ -819,7 +819,7 @@ class SchedulingModel:
         for e in self.by_teacher.get(p.teacherId, []):
             covered = range(e.start, e.start + e.length)
             if p.kind == "AVOID_DAYS":
-                if p.days and e.day not in p.days:
+                if p.days and e.day in p.days:
                     terms.append((p.weight * e.length, e.var))
             elif p.kind == "AVOID_PERIODS":
                 if p.day is None or p.day == e.day:
