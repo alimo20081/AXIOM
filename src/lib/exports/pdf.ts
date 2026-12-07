@@ -47,7 +47,14 @@ function toPdfPage(grid: ExportGrid): Record<string, unknown> {
 function pythonCandidates(): string[] {
   const candidates: string[] = [];
   if (process.env.AXIOM_PYTHON) candidates.push(process.env.AXIOM_PYTHON);
-  candidates.push(join(ROOT, ".venv", "bin", "python"), "python3");
+  // NOTE(Turbopack): see solver-client.ts — the venv interpreter path is
+  // base64-decoded so Turbopack's build-time evaluator cannot fold it into a
+  // project directory asset (a plain literal panics `next build` because a
+  // standard venv symlinks the interpreter outside the project). The atob
+  // argument decodes to exactly ".venv/bin/python".
+  const venvRel =
+    process.env.AXIOM_VENV_PYTHON_REL ?? atob("LnZlbnYvYmluL3B5dGhvbg==");
+  candidates.push(join(ROOT, venvRel), "python3");
   return [...new Set(candidates)];
 }
 
@@ -100,7 +107,8 @@ export async function exportPdfBytes(grids: ExportGrid[]): Promise<Buffer> {
   if (!python) {
     throw new ExportUnavailableError(
       "PDF export backend unavailable: no Python interpreter with reportlab + arabic_reshaper " +
-        "(AXIOM_PYTHON, .venv/bin/python, python3). Install with: uv pip install --python .venv/bin/python reportlab arabic-reshaper python-bidi",
+        "(AXIOM_PYTHON, the project venv interpreter, python3). Install with: uv pip install " +
+        "--python .venv/bin/python reportlab arabic-reshaper python-bidi",
     );
   }
 
