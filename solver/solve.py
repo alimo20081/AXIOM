@@ -409,7 +409,7 @@ def _decomposed_first_solution(
 def solve(ds: Dataset, options: Options) -> dict:
     t0 = time.perf_counter()
 
-    # ── L0 pre-checks: dataset diagnostics (defense in depth) ──────────
+    # ── L0 pre-checks: dataset diagnostics (defense in depth) ──────────────
     errors, warnings = run_diagnostics(ds)
     if errors:
         return {
@@ -426,7 +426,7 @@ def solve(ds: Dataset, options: Options) -> dict:
             "meta": _meta(options, t0, "DATASET_ERRORS", {}),
         }
 
-    # ── build the real model ───────────────────────────────────────────
+    # ── build the real model ───────────────────────────────────────────────
     try:
         sm = SchedulingModel(ds, options).build(include_objectives=False)
     except Exception as exc:  # BuildError and any construction-time conflict
@@ -465,7 +465,7 @@ def solve(ds: Dataset, options: Options) -> dict:
         valid_hints = [h for h in options.hints if h.assignmentId not in bad_assignments]
     hinted = _apply_option_hints(sm, valid_hints, ds)
 
-    # ── feasibility-first warm start ──────────────────────────────────
+    # ── feasibility-first warm start ────────────────────────────────────────
     # Optimizing a large timetable before CP-SAT has any incumbent can consume
     # the entire request budget and return UNKNOWN. First ask CP-SAT for one
     # feasible schedule without an objective, then feed that complete schedule
@@ -522,7 +522,7 @@ def solve(ds: Dataset, options: Options) -> dict:
     # been established (or the feasibility slice has expired).
     sm.build_objectives()
 
-    # ── objective wiring ──────────────────────────────────────────────
+    # ── objective wiring ────────────────────────────────────────────────────
     fairness = sm.fairness_terms()
     total = _make_int(sm.model, "total_penalty", sm.total_penalty_expr())
     remaining_budget = max(0.1, budget - (time.perf_counter() - t0))
@@ -580,7 +580,7 @@ def solve(ds: Dataset, options: Options) -> dict:
                 pref_var = _make_int(sm.model, f"pref_{tid}", expr)
                 sm.pref_vars[tid] = pref_var
                 sm.model.Add(m_var >= coeff * pref_var)
-            # ── L1: minimize M ─────────────────────────────────────────
+            # ── L1: minimize M ─────────────────────────────────────────────
             sm.model.Minimize(m_var)
             t1 = time.perf_counter()
             status1 = solver.solve(sm.model)
@@ -612,7 +612,7 @@ def solve(ds: Dataset, options: Options) -> dict:
                         sm.model.AddHint(
                             slot.empty_var, int(solver.value(slot.empty_var))
                         )
-            # ── L2: fix M == M*, minimize total ──────────────────────
+            # ── L2: fix M == M*, minimize total ────────────────────────────
             if m_star is not None:
                 sm.model.Add(m_var == m_star)
             sm.model.Minimize(total)
@@ -659,10 +659,10 @@ def solve(ds: Dataset, options: Options) -> dict:
     if hint_issues:
         phase_statuses["hint_validation"] = "; ".join(hint_issues)
 
-    # ── extract placements ─────────────────────────────────────────
+    # ── extract placements ─────────────────────────────────────────────────
     placements = _extract_placements(sm, solver)
 
-    # ── E3 gate: independent validation BEFORE reporting success ──
+    # ── E3 gate: independent validation BEFORE reporting success ──────────
     report = validator.validate(ds, placements)
     total_value = solver.value(total) if total is not None else 0
 
