@@ -206,6 +206,25 @@ legacy phase-plan labels — resolved in KNOWN_ISSUES.
 - Session rotation on privilege-sensitive actions (Phase I).
 - CP-SAT 8-worker determinism is an OBSERVATION, not a guarantee.
 
+## Solver scalability pass (2 Dec 2026, PR #4 CI)
+
+- Decomposed feasibility phase (solve.py): independent components (shared
+  class/teacher/room) solved separately, merged schedule validated against
+  the FULL dataset by the independent validator, then hinted into the
+  monolithic L1/L2 phases; monolithic fallback on any component failure;
+  component infeasibility proves global infeasibility. Recorded in
+  phaseStatuses/phaseLimits.
+- Full-coverage channeling (model.py): implied per-cell ExactlyOne +
+  per-class-day exact occupancy, posted only when requireFullCoverage.
+- L1 -> L2 incumbent re-hint (the first-solution hint can become
+  infeasible after fixing M == M*).
+- Turbopack build fix: the venv interpreter path is base64-decoded at
+  runtime so `next build` stops panicking on the .venv symlink
+  (".venv/bin/python is invalid, it points out of the filesystem root").
+- Tests: solver/tests/test_decomposition.py (8). Post-change verification:
+  python 110/110, bun 238/238, lint clean, production build OK with .venv
+  present, 6/12/24-class full-coverage benchmarks all FEASIBLE+validated.
+
 ## WAVE 2 INDEPENDENT AUDIT — COMPLETE (27 Nov 2026)
 
 Post-completion independent audit of Phases E/F/G: 29 confirmed defects

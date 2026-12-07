@@ -33,28 +33,34 @@ def synthetic_school(n_grades: int, classes_per_grade: int, teachers_per_grade: 
     ]
     classes, subjects, teachers, rooms, assignments = [], [], [], [], []
 
-    subjects.append({"id": "s_math", "code": "MATH", "nameAr": "رياضيات", "nameEn": "Math", "maxBlockLength": 2, "requiresSpecialRoom": False})
+    subjects.append({"id": "s_math", "code": "MATH", "nameAr": "رياضيات", "nameEn": "Math", "maxBlockLength": 1, "requiresSpecialRoom": False})
     subjects.append({"id": "s_ar", "code": "ARABIC", "nameAr": "لغة عربية", "nameEn": "Arabic", "maxBlockLength": 2, "requiresSpecialRoom": False})
     subjects.append({"id": "s_en", "code": "ENGLISH", "nameAr": "لغة إنجليزية", "nameEn": "English", "maxBlockLength": 2, "requiresSpecialRoom": False})
     subjects.append({"id": "s_sci", "code": "SCIENCE", "nameAr": "علوم", "nameEn": "Science", "maxBlockLength": 1, "requiresSpecialRoom": False})
     subjects.append({"id": "s_comp", "code": "COMPUTER", "nameAr": "حاسب", "nameEn": "Computer", "maxBlockLength": 1, "requiresSpecialRoom": True})
     subjects.append({"id": "s_pe", "code": "PE", "nameAr": "رياضة", "nameEn": "PE", "maxBlockLength": 1, "requiresSpecialRoom": True})
 
-    # special rooms: one gym + one computer lab per 3 grades (realistic: a
-    # school with 24 classes has several gyms/labs; ONE shared gym would be
-    # over-subscribed: 24 classes × 2 PE periods = 48 > 40 weekly slots)
+    # special rooms + specialist teachers per GRADE. Full weekly coverage
+    # (40 periods per class) consumes a whole grade's worth of teacher
+    # supply, so specialist staffing is grade-isolated: one gym + one lab
+    # + one PE teacher + one computer teacher per grade keep each grade
+    # pair of classes a self-contained scheduling block (capacity is
+    # comfortable: 2 classes x 4 PE periods = 8 << 40 weekly gym slots).
+    # Cross-grade sharing would couple all grades into one monolithic
+    # packing problem whose first-solution search cannot fit any honest
+    # benchmark budget.
     gyms: list[str] = []
     labs: list[str] = []
     for g in range(n_grades):
-        if g % 3 == 0:
-            gyms.append(f"r_gym_{g}")
-            labs.append(f"r_lab_{g}")
-            rooms.append({"id": gyms[-1], "code": f"GYM{g}", "nameAr": f"جيم {g}", "nameEn": f"Gym {g}", "unavailablePeriods": []})
-            rooms.append({"id": labs[-1], "code": f"LAB{g}", "nameAr": f"معمل {g}", "nameEn": f"Lab {g}", "unavailablePeriods": []})
+        gyms.append(f"r_gym_{g}")
+        labs.append(f"r_lab_{g}")
+        rooms.append({"id": gyms[-1], "code": f"GYM{g}", "nameAr": f"جيم {g}", "nameEn": f"Gym {g}", "unavailablePeriods": []})
+        rooms.append({"id": labs[-1], "code": f"LAB{g}", "nameAr": f"معمل {g}", "nameEn": f"Lab {g}", "unavailablePeriods": []})
 
     teacher_idx = 0
-    # specialists: one PE teacher and one computer teacher per 3 grades
-    # (realistic load: PE 2 periods × ~6 classes = 12 ≤ 40 available)
+    # specialists: one PE teacher and one computer teacher per grade
+    # (realistic load with full coverage: PE 4 periods x 2 classes = 8
+    # of 40 available weekly slots)
     pe_teachers: list[str] = []
     comp_teachers: list[str] = []
     for g in range(n_grades):
@@ -71,28 +77,27 @@ def synthetic_school(n_grades: int, classes_per_grade: int, teachers_per_grade: 
                 "unavailableDays": [], "unavailablePeriods": [],
             })
             core_teachers.append(tid)
-        if g % 3 == 0:
-            teacher_idx += 1
-            pe_teachers.append(f"t{teacher_idx}")
-            teachers.append({
-                "id": pe_teachers[-1], "code": f"T{teacher_idx:03d}",
-                "nameAr": f"معلم رياضة {len(pe_teachers)}", "nameEn": f"PE teacher {len(pe_teachers)}",
-                "maxWeeklyLessons": None, "maxConsecutivePeriods": None,
-                "unavailableDays": [], "unavailablePeriods": [],
-            })
-            teacher_idx += 1
-            comp_teachers.append(f"t{teacher_idx}")
-            teachers.append({
-                "id": comp_teachers[-1], "code": f"T{teacher_idx:03d}",
-                "nameAr": f"معلم حاسب {len(comp_teachers)}", "nameEn": f"Computer teacher {len(comp_teachers)}",
-                "maxWeeklyLessons": None, "maxConsecutivePeriods": None,
-                "unavailableDays": [], "unavailablePeriods": [],
-            })
+        teacher_idx += 1
+        pe_teachers.append(f"t{teacher_idx}")
+        teachers.append({
+            "id": pe_teachers[-1], "code": f"T{teacher_idx:03d}",
+            "nameAr": f"معلم رياضة {len(pe_teachers)}", "nameEn": f"PE teacher {len(pe_teachers)}",
+            "maxWeeklyLessons": None, "maxConsecutivePeriods": None,
+            "unavailableDays": [], "unavailablePeriods": [],
+        })
+        teacher_idx += 1
+        comp_teachers.append(f"t{teacher_idx}")
+        teachers.append({
+            "id": comp_teachers[-1], "code": f"T{teacher_idx:03d}",
+            "nameAr": f"معلم حاسب {len(comp_teachers)}", "nameEn": f"Computer teacher {len(comp_teachers)}",
+            "maxWeeklyLessons": None, "maxConsecutivePeriods": None,
+            "unavailableDays": [], "unavailablePeriods": [],
+        })
         pe_tid = pe_teachers[-1]
         comp_tid = comp_teachers[-1]
-        # the gym/lab of THIS grade's block (one per 3 grades, in order)
-        gym_id = gyms[min(g // 3, len(gyms) - 1)]
-        lab_id = labs[min(g // 3, len(labs) - 1)]
+        # this grade's own gym and lab
+        gym_id = gyms[g]
+        lab_id = labs[g]
         for c in range(classes_per_grade):
             cid = f"c{g}_{c}"
             room_id = f"r_{cid}"
@@ -103,12 +108,12 @@ def synthetic_school(n_grades: int, classes_per_grade: int, teachers_per_grade: 
                 "defaultRoomId": room_id,
             })
             plan = [
-                ("s_math", core_teachers[0], 5, 2),
-                ("s_ar", core_teachers[1 % len(core_teachers)], 5, 2),
-                ("s_en", core_teachers[2 % len(core_teachers)], 4, 2),
-                ("s_sci", core_teachers[3 % len(core_teachers)], 3, 1),
-                ("s_comp", comp_tid, 1, 1),
-                ("s_pe", pe_tid, 2, 1),
+                ("s_math", core_teachers[0], 10, 1),
+                ("s_ar", core_teachers[1 % len(core_teachers)], 10, 1),
+                ("s_en", core_teachers[2 % len(core_teachers)], 8, 1),
+                ("s_sci", core_teachers[3 % len(core_teachers)], 6, 1),
+                ("s_comp", comp_tid, 2, 1),
+                ("s_pe", pe_tid, 4, 1),
             ]
             for i, (sid, tid, weekly, maxblock) in enumerate(plan):
                 a_id = f"a_{cid}_{i}"

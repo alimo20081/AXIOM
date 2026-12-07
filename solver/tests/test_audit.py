@@ -216,6 +216,7 @@ class TestD4FairnessScaleOverflow(unittest.TestCase):
             "meta": {
                 "academicYearId": "y2", "schoolDays": [0, 1, 2, 3, 4],
                 "datasetVersion": 1, "generatedAt": "2026-11-27T00:00:00Z",
+                "requireFullCoverage": False,
                 "regenScope": {"kind": "FULL"},
             },
             "periods": [

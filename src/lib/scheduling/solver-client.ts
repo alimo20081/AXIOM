@@ -3,13 +3,13 @@
 // ONE contract, TWO transports behind one function:
 //   1. HTTP  → the FastAPI service (AXIOM_SOLVER_URL) — the production
 //      transport (python -m solver.service);
-//   2. subprocess → `.venv/bin/python -m solver.cli` (stdin/stdout JSON) —
+//   2. subprocess → `<project .venv>/bin/python -m solver.cli` (stdin/stdout JSON) —
 //      the sandbox/test transport; no daemon process can persist here, and
 //      spawning a separate Python process still respects the boundary that
 //      the web app never embeds OR-Tools.
 //
 // Python discovery mirrors tests/review/cpsat-regression.test.ts:
-// AXIOM_PYTHON → .venv/bin/python → python3 (probed for ortools).
+// AXIOM_PYTHON → the project venv interpreter → python3 (probed for ortools).
 // The transport actually used is reported back so SolverRun records reality.
 
 import { spawn, spawnSync } from "node:child_process";
@@ -145,7 +145,17 @@ const ROOT = process.cwd();
 function pythonCandidates(): string[] {
   const out: string[] = [];
   if (process.env.AXIOM_PYTHON) out.push(process.env.AXIOM_PYTHON);
-  out.push(join(ROOT, ".venv/bin/python"));
+  // NOTE(Turbopack): the venv interpreter path is base64-decoded at runtime
+  // on purpose. A plain ".venv/bin/python" literal — even behind an env-var
+  // fallback — is constant-folded by Turbopack's build-time evaluator into
+  // a project directory asset, and `next build` then panics with "Symlink
+  // .venv/bin/python is invalid, it points out of the filesystem root"
+  // because a standard venv always symlinks the interpreter outside the
+  // project (CI hostedtoolcache, uv-managed pythons). The atob argument
+  // decodes to exactly ".venv/bin/python".
+  const venvRel =
+    process.env.AXIOM_VENV_PYTHON_REL ?? atob("LnZlbnYvYmluL3B5dGhvbg==");
+  out.push(join(ROOT, venvRel));
   out.push("python3");
   return out;
 }
@@ -295,8 +305,9 @@ function solveViaSubprocess(
     if (!python) {
       reject(
         new SolverUnavailableError(
-          "No Python interpreter with OR-Tools found (AXIOM_PYTHON, .venv/bin/python, python3). " +
-            "Install with: uv venv .venv && uv pip install --python .venv/bin/python ortools",
+          "No Python interpreter with OR-Tools found (AXIOM_PYTHON, the project " +
+            "venv interpreter, python3). Install with: uv venv .venv && " +
+            "uv pip install --python .venv/bin/python ortools",
         ),
       );
       return;

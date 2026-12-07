@@ -42,14 +42,18 @@ Newest first. Anything listed here is documented, not hidden.
    multi-instance deployment. **No session rotation on
    privilege-sensitive actions** — both deferred (documented in the Wave 3
    security review; no Wave 3 feature depends on them).
-9. **L1 max-objective can fail to find first solutions on large instances**
-   (24 classes at a 30s L1 slice) — falls back to L2-only with the phase
-   status recorded honestly; fairness values absent for such runs. Since the
-   audit, exact-lcm L1 is also SKIPPED (recorded as
-   `SKIPPED_SCALE_OVERFLOW`) when the lcm scale × worst-case per-teacher
-   penalty would exceed the CP-SAT int64-safe ceiling — a realistic
-   prime-rich school (12 teachers with coprime weekly loads and 100-weight
-   preferences) hits this; the timetable itself is unaffected (D4).
+9. **First-solution search on large tightly-COUPLED schools remains hard**
+   — since 2 Dec 2026 the feasibility phase solves scheduling-independent
+   components separately (shared class/teacher/room) and hints the merged,
+   independently validated schedule into the optimization phases, so
+   grade-isolated staffing (the benchmark shape, and the common real
+   school) scales to 24 classes and beyond; a school whose staffing couples
+   EVERYTHING into one component still depends on the monolithic search and
+   can return UNKNOWN at large sizes (recorded honestly). L1 exact-lcm is
+   SKIPPED (recorded as `SKIPPED_SCALE_OVERFLOW`) when the lcm scale ×
+   worst-case per-teacher penalty would exceed the CP-SAT int64-safe
+   ceiling — a realistic prime-rich school hits this; the timetable itself
+   is unaffected (D4).
 10. **Prisma-generated migrations can drop CHECK constraints** — any future
     Prisma-generated migration that rebuilds a CHECK-guarded table MUST be
     hand-edited (`--create-only`); the drift-guard test

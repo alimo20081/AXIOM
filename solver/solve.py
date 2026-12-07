@@ -20,6 +20,15 @@ never success).
 Recorded per run: OR-Tools version, workers, seed, time limit, wall times,
 phase statuses, objective values (M*, SCALE, total, per-component
 breakdown), and the validator verdict.
+
+Feasibility-first search: the first solution is searched on a model with
+ONLY hard constraints. When the dataset splits into scheduling-independent
+components (assignments coupled only through shared classes, teachers, or
+rooms — the natural shape of grade-isolated staffing), each component is
+solved separately and the merged schedule is fed back as a complete
+solution hint; a monolithic first-solution search on a large tightly
+coupled model can burn its whole budget without finding any schedule (the
+24-class full-coverage benchmark).
 """
 
 from __future__ import annotations
@@ -167,6 +176,236 @@ def _feasible_fallback_result(
     }
 
 
+def _usable_rooms(a) -> set:
+    """Rooms whose occupancy can collide with this assignment's placements.
+
+    REQUIRED: every placement occupies a candidate room. PREFERRED: the
+    with-room placements occupy candidates (the no-room variant never
+    collides). NONE: never occupies a room.
+    """
+    if a.roomMode in ("REQUIRED", "PREFERRED"):
+        return set(a.roomCandidates)
+    return set()
+
+
+def _assignment_components(ds: Dataset) -> list:
+    """Partition assignments into scheduling-independent components.
+
+    Two assignments belong to the same component iff they can influence each
+    other's legal placements through a HARD constraint of the feasibility
+    model: a shared class (class collision + per-class admin constraints),
+    a shared teacher (teacher collision, availability, load caps, consecutive
+    limits), or a room both can occupy (room collision). Administrative hard
+    constraints are per-entity or per-(class, subject, day) and never couple
+    assignments across those domains; soft constraints (preferences, soft
+    admin constraints) cannot affect feasibility at all.
+    """
+    n = len(ds.assignments)
+    parent = list(range(n))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def union(i: int, j: int) -> None:
+        ri, rj = find(i), find(j)
+        if ri != rj:
+            parent[rj] = ri
+
+    buckets: dict[object, int] = {}
+    for i, a in enumerate(ds.assignments):
+        for key in (a.classId, a.teacherId):
+            if key in buckets:
+                union(i, buckets[key])
+            else:
+                buckets[key] = i
+        for r in _usable_rooms(a):
+            key = ("room", r)
+            if key in buckets:
+                union(i, buckets[key])
+            else:
+                buckets[key] = i
+
+    groups: dict[int, list] = {}
+    for i, a in enumerate(ds.assignments):
+        groups.setdefault(find(i), []).append(a)
+    # deterministic order (smallest assignment id first)
+    return sorted(groups.values(), key=lambda comp: comp[0].id)
+
+
+def _sub_dataset(ds: Dataset, assignments: list) -> Dataset:
+    """Dataset restricted to one component's entities.
+
+    All constraints are kept: administrative constraints whose targets are
+    absent from the sub-dataset post no-op constraints in the model (the
+    builder resolves target buckets to empty lists), so no semantic
+    filtering is needed — and none is skipped.
+    """
+    a_ids = {a.id for a in assignments}
+    class_ids = {a.classId for a in assignments}
+    teacher_ids = {a.teacherId for a in assignments}
+    subject_ids = {a.subjectId for a in assignments}
+    room_ids: set = set()
+    for a in assignments:
+        room_ids |= _usable_rooms(a)
+    sub = Dataset(
+        academicYearId=ds.academicYearId,
+        schoolDays=ds.schoolDays,
+        datasetVersion=ds.datasetVersion,
+        regenScope=ds.regenScope,
+        requireFullCoverage=ds.requireFullCoverage,
+        periods=ds.periods,
+        classes=[c for c in ds.classes if c.id in class_ids],
+        subjects=[s for s in ds.subjects if s.id in subject_ids],
+        teachers=[t for t in ds.teachers if t.id in teacher_ids],
+        rooms=[r for r in ds.rooms if r.id in room_ids],
+        assignments=assignments,
+        hardUnavailability=[
+            h for h in ds.hardUnavailability if h.teacherId in teacher_ids
+        ],
+        preferences=[p for p in ds.preferences if p.teacherId in teacher_ids],
+        constraints=ds.constraints,
+        locks=[l for l in ds.locks if l.assignmentId in a_ids],
+        notes=ds.notes,
+    )
+    sub.index()
+    return sub
+
+
+def _apply_option_hints(sm: "SchedulingModel", hints, ds: Dataset) -> int:
+    """Add warm-start hints to a built model; returns hints applied."""
+    hinted = 0
+    for h in hints:
+        slots = sm.slots_by_assignment.get(h.assignmentId, [])
+        for slot in slots:
+            if slot.pinned is not None:
+                continue
+            key = f"{h.dayIndex}|{h.periodIndex}|{h.length}|{h.roomId if h.roomId is not None else '-'}"
+            var = slot.vars.get(key)
+            if var is not None:
+                sm.model.AddHint(var, 1)
+                hinted += 1
+                break  # one hint per hint row (session index is a symmetry)
+    return hinted
+
+
+def _hint_from_placements(sm: "SchedulingModel", placements: list[Placement]) -> int:
+    """Hint a complete validated schedule into the full model."""
+    by_assignment: dict[str, list[Placement]] = {}
+    for p in placements:
+        by_assignment.setdefault(p.assignmentId, []).append(p)
+    hinted = 0
+    for aid, plist in by_assignment.items():
+        remaining = list(plist)
+        for slot in sm.slots_by_assignment.get(aid, []):
+            if slot.pinned is not None:
+                continue  # pinned placements are forced by constraints
+            match_key = None
+            for p in remaining:
+                key = f"{p.dayIndex}|{p.periodIndex}|{p.length}|{p.roomId if p.roomId is not None else '-'}"
+                if key in slot.vars:
+                    match_key = (p, key)
+                    break
+            if match_key is not None:
+                p, key = match_key
+                remaining.remove(p)
+                sm.model.AddHint(slot.vars[key], 1)
+                if slot.empty_var is not None:
+                    sm.model.AddHint(slot.empty_var, 0)
+                hinted += 1
+            elif slot.empty_var is not None:
+                sm.model.AddHint(slot.empty_var, 1)
+    return hinted
+
+
+def _decomposed_first_solution(
+    ds: Dataset,
+    options: Options,
+    sm: "SchedulingModel",
+    valid_hints,
+    feasibility_limit: float,
+    phase_statuses: dict,
+    limits: dict,
+) -> tuple[str, list[Placement] | None]:
+    """Solve each independent component separately for a first solution.
+
+    Returns (outcome, placements):
+      ("HINTED", placements)  — all components solved, merged schedule passed
+                                the independent validator against the FULL
+                                dataset, and the full model now carries it as
+                                a complete solution hint;
+      ("INFEASIBLE", None)    — a component is infeasible in isolation, which
+                                proves the whole dataset infeasible;
+      ("FAILED", None)        — decomposition did not produce a schedule
+                                (budget exhausted, a component timed out, or
+                                the merge failed validation); the caller must
+                                fall back to the monolithic search.
+    """
+    components = _assignment_components(ds)
+    if len(components) < 2:
+        return ("FAILED", None)
+
+    t0 = time.perf_counter()
+    merged: list[Placement] = []
+    total = sum(len(c) for c in components)
+    for idx, comp in enumerate(components):
+        elapsed = time.perf_counter() - t0
+        remaining = feasibility_limit - elapsed
+        if remaining <= 0.2:
+            phase_statuses[f"feasibility[component {idx}]"] = "SKIPPED_NO_BUDGET"
+            return ("FAILED", None)
+        share = min(max(1.0, feasibility_limit * len(comp) / total), remaining)
+        sub_ds = _sub_dataset(ds, comp)
+        sub_ids = {a.id for a in comp}
+        try:
+            sub_sm = SchedulingModel(sub_ds, options).build(include_objectives=False)
+        except Exception:
+            # surface through the monolithic path, which reports build errors
+            phase_statuses["feasibility"] = "DECOMPOSED_BUILD_ERROR"
+            return ("FAILED", None)
+        _apply_option_hints(
+            sub_sm, [h for h in valid_hints if h.assignmentId in sub_ids], sub_ds
+        )
+        sub_solver = cp_model.CpSolver()
+        sub_solver.parameters.num_search_workers = options.workers
+        sub_solver.parameters.random_seed = options.seed
+        sub_solver.parameters.max_time_in_seconds = share
+        sub_solver.parameters.stop_after_first_solution = True
+        status = sub_solver.solve(sub_sm.model)
+        name = sub_solver.StatusName(status)
+        if status == cp_model.INFEASIBLE:
+            phase_statuses[f"feasibility[component {idx}]"] = "INFEASIBLE"
+            phase_statuses["feasibility"] = (
+                f"DECOMPOSED({len(components)} components): component {idx} infeasible"
+            )
+            return ("INFEASIBLE", None)
+        if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            phase_statuses[f"feasibility[component {idx}]"] = name
+            phase_statuses["feasibility"] = (
+                f"DECOMPOSED({len(components)} components): component {idx} {name}"
+            )
+            return ("FAILED", None)
+        merged.extend(_extract_placements(sub_sm, sub_solver))
+
+    limits["feasibility_components"] = len(components)
+    report = validator.validate(ds, merged)
+    if not report.passed:
+        # must never happen (component constraints are full-model constraints)
+        phase_statuses["feasibility"] = (
+            f"DECOMPOSED({len(components)} components): MERGE_FAILED_VALIDATION"
+        )
+        return ("FAILED", None)
+
+    sm.model.ClearHints()
+    _hint_from_placements(sm, merged)
+    phase_statuses["feasibility"] = (
+        f"DECOMPOSED({len(components)} components, merged+validated)"
+    )
+    return ("HINTED", merged)
+
+
 def solve(ds: Dataset, options: Options) -> dict:
     t0 = time.perf_counter()
 
@@ -178,7 +417,7 @@ def solve(ds: Dataset, options: Options) -> dict:
             "placements": [],
             "validation": {
                 "passed": False,
-                "errors": [{"code": "DATASET_ERRORS", "message": e.message, "entityIds": e.entity_ids} for e in errors],
+                "errors": [e.to_json() for e in errors],
                 "warnings": [],
             },
             "objective": None,
@@ -224,18 +463,7 @@ def solve(ds: Dataset, options: Options) -> dict:
             if "unknown assignment" in issue
         }
         valid_hints = [h for h in options.hints if h.assignmentId not in bad_assignments]
-    hinted = 0
-    for h in valid_hints:
-        slots = sm.slots_by_assignment.get(h.assignmentId, [])
-        for slot in slots:
-            if slot.pinned is not None:
-                continue
-            key = f"{h.dayIndex}|{h.periodIndex}|{h.length}|{h.roomId if h.roomId is not None else '-'}"
-            var = slot.vars.get(key)
-            if var is not None:
-                sm.model.AddHint(var, 1)
-                hinted += 1
-                break  # one hint per hint row (session index is a symmetry)
+    hinted = _apply_option_hints(sm, valid_hints, ds)
 
     # ── feasibility-first warm start ────────────────────────────────────────
     # Optimizing a large timetable before CP-SAT has any incumbent can consume
@@ -247,33 +475,52 @@ def solve(ds: Dataset, options: Options) -> dict:
     phase_statuses: dict[str, str] = {}
     limits = {"feasibility_limit_s": feasibility_limit}
 
-    feasibility_solver = cp_model.CpSolver()
-    feasibility_solver.parameters.num_search_workers = options.workers
-    feasibility_solver.parameters.random_seed = options.seed
-    feasibility_solver.parameters.max_time_in_seconds = feasibility_limit
-    feasibility_solver.parameters.stop_after_first_solution = True
-    feasibility_status = feasibility_solver.solve(sm.model)
-    phase_statuses["feasibility"] = feasibility_solver.StatusName(feasibility_status)
+    feasibility_placements: list[Placement] | None = None
 
-    if feasibility_status == cp_model.INFEASIBLE:
+    # Independent components are solved separately first: the merged,
+    # independently validated schedule becomes the complete solution hint.
+    decomposed = _decomposed_first_solution(
+        ds, options, sm, valid_hints, feasibility_limit, phase_statuses, limits
+    )
+    if decomposed[0] == "INFEASIBLE":
         return _infeasible_result(ds, options, t0, phase_statuses, warnings, limits)
+
+    if decomposed[0] == "HINTED":
+        feasibility_placements = decomposed[1]
+    else:
+        # monolithic first-solution search with whatever budget remains
+        monolithic_limit = max(
+            0.1, feasibility_limit - (time.perf_counter() - t0)
+        )
+        limits["feasibility_monolithic_limit_s"] = monolithic_limit
+        feasibility_solver = cp_model.CpSolver()
+        feasibility_solver.parameters.num_search_workers = options.workers
+        feasibility_solver.parameters.random_seed = options.seed
+        feasibility_solver.parameters.max_time_in_seconds = monolithic_limit
+        feasibility_solver.parameters.stop_after_first_solution = True
+        feasibility_status = feasibility_solver.solve(sm.model)
+        phase_statuses["feasibility"] = feasibility_solver.StatusName(
+            feasibility_status
+        )
+
+        if feasibility_status == cp_model.INFEASIBLE:
+            return _infeasible_result(ds, options, t0, phase_statuses, warnings, limits)
+
+        if feasibility_status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            feasibility_placements = _extract_placements(sm, feasibility_solver)
+            # Replace partial user hints with the complete feasible assignment.
+            # The user hints were already considered by the feasibility solve.
+            sm.model.ClearHints()
+            for slot in sm.slots:
+                for var in slot.vars.values():
+                    sm.model.AddHint(var, int(feasibility_solver.value(var)))
+                if slot.empty_var is not None:
+                    sm.model.AddHint(slot.empty_var, int(feasibility_solver.value(slot.empty_var)))
 
     # The first-solution phase intentionally used only hard scheduling
     # constraints. Add soft-penalty auxiliaries now, after feasibility has
     # been established (or the feasibility slice has expired).
     sm.build_objectives()
-
-    feasibility_placements: list[Placement] | None = None
-    if feasibility_status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        feasibility_placements = _extract_placements(sm, feasibility_solver)
-        # Replace partial user hints with the complete feasible assignment.
-        # The user hints were already considered by the feasibility solve.
-        sm.model.ClearHints()
-        for slot in sm.slots:
-            for var in slot.vars.values():
-                sm.model.AddHint(var, int(feasibility_solver.value(var)))
-            if slot.empty_var is not None:
-                sm.model.AddHint(slot.empty_var, int(feasibility_solver.value(slot.empty_var)))
 
     # ── objective wiring ────────────────────────────────────────────────────
     fairness = sm.fairness_terms()
@@ -353,6 +600,18 @@ def solve(ds: Dataset, options: Options) -> dict:
                 m_star = None
             else:
                 m_star = solver.value(m_var)
+                # Re-hint with L1's incumbent before fixing M == M*: the
+                # first-solution/user hint can become infeasible under the
+                # new constraint (its M may be worse than M*), and losing it
+                # would leave L2 searching for a first solution from scratch.
+                sm.model.ClearHints()
+                for slot in sm.slots:
+                    for var in slot.vars.values():
+                        sm.model.AddHint(var, int(solver.value(var)))
+                    if slot.empty_var is not None:
+                        sm.model.AddHint(
+                            slot.empty_var, int(solver.value(slot.empty_var))
+                        )
             # ── L2: fix M == M*, minimize total ────────────────────────────
             if m_star is not None:
                 sm.model.Add(m_var == m_star)
